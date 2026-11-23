@@ -7,7 +7,6 @@ import '../../core/utils/navigation_metrics.dart';
 import '../../core/utils/parse_utils.dart';
 import '../../core/utils/sus_dedupe.dart';
 import '../../core/utils/trip_export.dart';
-import 'account_counts.dart';
 import 'paged_query.dart';
 import 'repository_exception.dart';
 
@@ -312,15 +311,6 @@ class AnalyticsRepository {
       return groupNavigationTrips(rows).length;
     } catch (e) {
       throw RepositoryException('Failed to count today\'s trips', e);
-    }
-  }
-
-  /// Active accounts, by the same rule as the Dashboard.
-  Future<int> getTotalUsersCount() async {
-    try {
-      return await countActiveAccounts(_client);
-    } catch (e) {
-      throw RepositoryException('Failed to count users', e);
     }
   }
 

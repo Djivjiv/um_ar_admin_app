@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/config/supabase_config.dart';
 import '../../core/utils/entrance_links.dart';
+import '../../domain/models/building_model.dart';
 import '../../domain/models/floor_plan_model.dart';
 import '../../domain/models/indoor_node_model.dart';
 import '../../domain/models/outdoor_node_model.dart';
@@ -35,6 +36,7 @@ class EntranceLinkRepository {
   static const _outdoorTable = 'outdoor_nodes';
   static const _indoorTable = 'indoor_nodes';
   static const _plansTable = 'building_floors';
+  static const _buildingsTable = 'buildings';
 
   String? _targetOf(OutdoorNodeModel? node) {
     if (node == null || !node.isEntrance) return null;
@@ -107,14 +109,38 @@ class EntranceLinkRepository {
     }
   }
 
+  /// Whether building [buildingId] has an indoor map. No building, no row or
+  /// no `has_indoor_map` column counts as yes, which keeps the indoor node
+  /// required.
+  Future<bool> _hasIndoorMap(String? buildingId) async {
+    final id = int.tryParse(buildingId ?? '');
+    if (id == null) return true;
+    final row = await _client
+        .from(_buildingsTable)
+        .select()
+        .eq('id', id)
+        .maybeSingle();
+    return row == null || BuildingModel.fromJson(row).hasIndoorMap;
+  }
+
   /// Checks [node] against the database as it is now, so two admins (or a
   /// stale form) can't get past the rules. Throws a [RepositoryException]
   /// naming the problem.
   Future<void> checkLink(OutdoorNodeModel node) async {
+    var hasIndoorMap = true;
+    if (node.isEntrance && (node.indoorNodeId ?? '').isEmpty) {
+      try {
+        hasIndoorMap = await _hasIndoorMap(node.buildingId);
+      } catch (e) {
+        throw RepositoryException(
+            'Failed to check the building: ${describeError(e)}', e);
+      }
+    }
     final formError = entranceFormError(
       isEntrance: node.isEntrance,
       buildingId: node.buildingId,
       indoorNodeId: node.indoorNodeId,
+      hasIndoorMap: hasIndoorMap,
     );
     if (formError != null) throw RepositoryException(formError);
     final targetId = _targetOf(node);
@@ -339,9 +365,11 @@ class EntranceLinkRepository {
   }
 
   /// Every entrance's status, for the AR network check. See
-  /// [entranceStatusList] for [activeBuildingIds].
+  /// [entranceStatusList] for [activeBuildingIds] and
+  /// [noIndoorMapBuildingIds].
   Future<List<EntranceStatusRow>> getStatusList({
     Set<int>? activeBuildingIds,
+    Set<int> noIndoorMapBuildingIds = const {},
   }) async {
     try {
       final entrances = await _allEntrances();
@@ -356,6 +384,7 @@ class EntranceLinkRepository {
         indoorNodes: indoorRows.map(IndoorNodeModel.fromJson),
         plans: plans,
         activeBuildingIds: activeBuildingIds,
+        noIndoorMapBuildingIds: noIndoorMapBuildingIds,
       );
     } on PostgrestException catch (e) {
       throw RepositoryException(

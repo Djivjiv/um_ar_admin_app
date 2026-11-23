@@ -16,12 +16,27 @@ List<BuildingModel> selectableBuildings(
 String buildingOptionLabel(BuildingModel b) =>
     b.isActive ? b.name : '${b.name} (inactive)';
 
+/// Shown wherever a building with no `lat` / `lng` is listed.
+const kNoLocationYet = 'No location yet';
+
 class BuildingModel {
   final int? id;
   final String name;
-  final String? imageUrl;
+  /// `image_url`, a Postgres text[] column (an empty one reads as `[]`).
+  /// Always written back as a list: a string, even "[]", is a "malformed
+  /// array literal".
+  final List<String> imageUrls;
+
+  /// The photo the screens show: the first of [imageUrls].
+  String? get imageUrl => imageUrls.isEmpty ? null : imageUrls.first;
+
+  /// Null until the building is placed on the map: both are optional
+  /// (db/buildings_lat_lng_optional.sql). A building without them is listed
+  /// but not drawn.
   final double? lat;
   final double? lng;
+
+  bool get hasPosition => lat != null && lng != null;
   final String? shortName;
   final List<String> description;
   final List<String> departments;
@@ -31,6 +46,11 @@ class BuildingModel {
   final String? contact;
   final bool isAccessible;
   final bool isActive;
+
+  /// False for a building that will never have a floor plan (a gate, field
+  /// or court): its entrances need no indoor node. A missing or null
+  /// `has_indoor_map` (db/buildings_has_indoor_map.sql not run) reads as true.
+  final bool hasIndoorMap;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -51,7 +71,7 @@ class BuildingModel {
   const BuildingModel({
     this.id,
     required this.name,
-    this.imageUrl,
+    this.imageUrls = const [],
     this.lat,
     this.lng,
     this.shortName,
@@ -63,6 +83,7 @@ class BuildingModel {
     this.contact,
     this.isAccessible = false,
     this.isActive = true,
+    this.hasIndoorMap = true,
     this.createdAt,
     this.updatedAt,
     this.labelLat,
@@ -77,7 +98,7 @@ class BuildingModel {
     return BuildingModel(
       id: parseInt(json['id']),
       name: json['name']?.toString() ?? '',
-      imageUrl: json['image_url']?.toString(),
+      imageUrls: parseStringList(json['image_url']),
       lat: parseDouble(json['lat']),
       lng: parseDouble(json['lng']),
       shortName: json['short_name']?.toString(),
@@ -89,6 +110,7 @@ class BuildingModel {
       contact: json['contact']?.toString(),
       isAccessible: parseBool(json['is_accessible']),
       isActive: parseBool(json['is_active'], fallback: true),
+      hasIndoorMap: parseBool(json['has_indoor_map'], fallback: true),
       createdAt: parseDate(json['created_at']),
       updatedAt: parseDate(json['updated_at']),
       labelLat: parseDouble(json['label_lat']),
@@ -104,18 +126,20 @@ class BuildingModel {
     return {
       if (id != null) 'id': id,
       'name': name,
-      'image_url': imageUrl,
+      'image_url': List<String>.of(imageUrls),
       'lat': lat,
       'lng': lng,
       'short_name': shortName,
-      'description': description,
-      'departments': departments,
-      'facilities_list': facilitiesList,
+      // text[] columns: real lists, empty or not, never a string.
+      'description': List<String>.of(description),
+      'departments': List<String>.of(departments),
+      'facilities_list': List<String>.of(facilitiesList),
       'floor_count': floorCount,
       'opening_hours': openingHours,
       'contact': contact,
       'is_accessible': isAccessible,
       'is_active': isActive,
+      'has_indoor_map': hasIndoorMap,
       'label_lat': labelLat,
       'label_lng': labelLng,
       'display_name': displayName,
@@ -125,7 +149,7 @@ class BuildingModel {
   BuildingModel copyWith({
     int? id,
     String? name,
-    String? imageUrl,
+    List<String>? imageUrls,
     double? lat,
     double? lng,
     String? shortName,
@@ -137,6 +161,7 @@ class BuildingModel {
     String? contact,
     bool? isAccessible,
     bool? isActive,
+    bool? hasIndoorMap,
     double? labelLat,
     double? labelLng,
     String? displayName,
@@ -147,7 +172,7 @@ class BuildingModel {
     return BuildingModel(
       id: id ?? this.id,
       name: name ?? this.name,
-      imageUrl: imageUrl ?? this.imageUrl,
+      imageUrls: imageUrls ?? this.imageUrls,
       lat: lat ?? this.lat,
       lng: lng ?? this.lng,
       shortName: shortName ?? this.shortName,
@@ -159,6 +184,7 @@ class BuildingModel {
       contact: contact ?? this.contact,
       isAccessible: isAccessible ?? this.isAccessible,
       isActive: isActive ?? this.isActive,
+      hasIndoorMap: hasIndoorMap ?? this.hasIndoorMap,
       createdAt: createdAt,
       updatedAt: updatedAt,
       labelLat: labelLat ?? this.labelLat,
@@ -173,11 +199,23 @@ class BuildingModel {
   /// Explicitly clears the custom display name (falls back to short_name /
   /// name on the map) — [copyWith]'s `??` semantics can't express "set to
   /// null", so this rebuilds every field by hand.
-  BuildingModel clearDisplayName() {
+  BuildingModel clearDisplayName() =>
+      _rebuild(lat: lat, lng: lng, displayName: null);
+
+  /// The building at [lat], [lng]; both null clears its position, which
+  /// [copyWith] can't express.
+  BuildingModel withPosition(double? lat, double? lng) =>
+      _rebuild(lat: lat, lng: lng, displayName: displayName);
+
+  BuildingModel _rebuild({
+    required double? lat,
+    required double? lng,
+    required String? displayName,
+  }) {
     return BuildingModel(
       id: id,
       name: name,
-      imageUrl: imageUrl,
+      imageUrls: imageUrls,
       lat: lat,
       lng: lng,
       shortName: shortName,
@@ -189,11 +227,12 @@ class BuildingModel {
       contact: contact,
       isAccessible: isAccessible,
       isActive: isActive,
+      hasIndoorMap: hasIndoorMap,
       createdAt: createdAt,
       updatedAt: updatedAt,
       labelLat: labelLat,
       labelLng: labelLng,
-      displayName: null,
+      displayName: displayName,
       arEmoji: arEmoji,
       arLabel: arLabel,
       arArrivalRadiusM: arArrivalRadiusM,

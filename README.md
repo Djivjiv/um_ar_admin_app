@@ -74,6 +74,9 @@ must already exist: `buildings`, `rooms`, `facilities`, `building_floors`,
 `kiosk_settings` is created by `db/kiosk_settings.sql` (step 11). Steps 13, 21
 and 22 fail without it.
 
+`announcements` is created by `db/announcements.sql` (step 23). Step 24 fails
+without it, and the Announcements screen and the kiosk banner show nothing.
+
 ### SQL files, in run order
 
 The "From" column says where the file lives: **admin** is `db/` in this
@@ -82,7 +85,7 @@ in the kiosk app.
 
 | # | From | File | What it does | Notes |
 |---|------|------|--------------|-------|
-| 1 | admin | `facilities_management.sql` | Facility policies and the `facility_details` link | Its open policy is replaced by step 31 |
+| 1 | admin | `facilities_management.sql` | Facility policies and the `facility_details` link | Its open policy is replaced by step 34 |
 | 2 | admin | `floor_plan_pixel_scale.sql` | Adds `meters_per_pixel` | Only on a new database: it resets empty scales to 0.05 |
 | 3 | admin | `floor_plan_scale_uncalibrated.sql` | Lets a floor be "not calibrated" | Check the user and kiosk apps first; its cleanup step is optional |
 | 4 | admin | `outdoor_node_entrances.sql` | Entrance columns on `outdoor_nodes` | |
@@ -90,7 +93,7 @@ in the kiosk app.
 | 6 | admin | `indoor_nodes_stair_group.sql` | Stair and elevator groups | |
 | 7 | admin | `building_label_editing.sql` | Building label position and display name | |
 | 8 | admin | `building_ar_columns.sql` | AR marker columns on `buildings` | |
-| 9 | admin | `outdoor_ar_v2.sql` | AR path network | Drops `outdoor_ar_points`. Its open policy is replaced by step 31 |
+| 9 | admin | `outdoor_ar_v2.sql` | AR path network | Drops `outdoor_ar_points`. Its open policy is replaced by step 34 |
 | 10 | admin | `survey_questions_and_foodcourt_cleanup.sql` | SUS question table | **Also deletes food court rows from `rooms`.** Read it first |
 | 11 | admin | `kiosk_settings.sql` | Creates `kiosk_settings`, including `exit_pin` | Before 13, 21 and 22. Sets no PIN |
 | 12 | kiosk | `kiosk_sessions_tracking.sql` | Creates `kiosk_sessions`, its tracking columns and policies | Before 13, 14 and 15 |
@@ -104,15 +107,18 @@ in the kiosk app.
 | 20 | admin | `user_access_backfill.sql` | Verifies older student-format accounts | **Run once only**, after 19 and before releasing the user app version that enforces `is_verified`. Repeating it undoes later decisions |
 | 21 | kiosk | `kiosk_settings_read.sql` | Lets the kiosk read `kiosk_settings` | After 11 |
 | 22 | kiosk | `kiosk_exit_pin.sql` | Adds `exit_pin` and its format check | After 21. Step 11 already adds both, so this adds nothing new. Set the PIN in Kiosk Management > Settings. Until then the kiosk exit stays locked |
-| 23 | kiosk | `kiosk_announcements_read.sql` | Lets the kiosk read `announcements` | |
-| 24 | admin | `indoor_node_links.sql` | Clears links to deleted or inactive rooms | Its report query runs too |
-| 25 | admin | `entrance_links.sql` | Entrance link report | Optional steps are commented out. After 5 |
-| 26 | admin or user | `feedback_comments.sql` | Suggestions and comments table | After 19. **Run one copy only**: both define the same table and policies |
-| 27 | user | `navigation_evaluation.sql` | Trip and SUS columns, policies and metric views | The Analytics and Dashboard trip counts need it |
-| 28 | user | `visitor_sessions.sql` | Server-timed visitor sessions and `is_visitor` | After 19 and 27. "Continue as Visitor" fails until this has run |
-| 29 | user | `sus_once_per_person.sql` | Server check and unique rule for one SUS per person | After 27. Run **one section at a time**: section 2 fails if duplicates exist, and the file shows how to look for them |
-| 30 | admin | `floor_plan_distances.sql` | Distance measurements behind the floor plan editor's Add distance and Check distance | After 19: its policy needs `is_admin()`. Admins only. The editor's other tools work without it |
-| 31 | admin | `admin_lockdown.sql` | Admin-only writes on facilities and the AR network; admin-only reads of kiosk answers, events and settings | **Run last**, after saving the output of its section A queries. Re-run it after re-running 1, 9, 13, 14, 15 or 21. Its step B and section C are commented out: read them first |
+| 23 | admin | `announcements.sql` | Creates `announcements`, its policies and grants | After 19: its policy needs `is_admin()`. Before 24 |
+| 24 | kiosk | `kiosk_announcements_read.sql` | Lets the kiosk read `announcements` | |
+| 25 | admin | `buildings_has_indoor_map.sql` | Adds `has_indoor_map` to `buildings` | Turn it off in the building form for gates, fields and courts that will never have a floor plan: their entrances then need no indoor node. The admin app saves buildings without it |
+| 26 | admin | `buildings_lat_lng_optional.sql` | Makes `buildings.lat` and `lng` optional | Until it has run, saving a building without a position fails. Check the user app and kiosk before leaving any building without one |
+| 27 | admin | `indoor_node_links.sql` | Clears links to deleted or inactive rooms | Its report query runs too |
+| 28 | admin | `entrance_links.sql` | Entrance link report | Optional steps are commented out. After 5 |
+| 29 | admin or user | `feedback_comments.sql` | Suggestions and comments table | After 19. **Run one copy only**: both define the same table and policies |
+| 30 | user | `navigation_evaluation.sql` | Trip and SUS columns, policies and metric views | The Analytics and Dashboard trip counts need it |
+| 31 | user | `visitor_sessions.sql` | Server-timed visitor sessions and `is_visitor` | After 19 and 30. "Continue as Visitor" fails until this has run |
+| 32 | user | `sus_once_per_person.sql` | Server check and unique rule for one SUS per person | After 30. Run **one section at a time**: section 2 fails if duplicates exist, and the file shows how to look for them |
+| 33 | admin | `floor_plan_distances.sql` | Distance measurements behind the floor plan editor's Add distance and Check distance | After 19: its policy needs `is_admin()`. Admins only. The editor's other tools work without it |
+| 34 | admin | `admin_lockdown.sql` | Admin-only writes on facilities and the AR network; admin-only reads of kiosk answers, events and settings | **Run last**, after saving the output of its section A queries. Re-run it after re-running 1, 9, 13, 14, 15 or 21. Its step B and section C are commented out: read them first |
 
 `admin_lockdown.sql` still lets the public read `kiosk_settings`, `exit_pin`
 included, because the kiosk app reads that table directly. Its step B hides
@@ -120,7 +126,7 @@ it. Run step B only once the kiosk app reads `kiosk_settings_public` and
 checks the PIN with `check_kiosk_exit_pin()`: before that, step B locks the
 kiosk exit.
 
-Until step 27 has run and trips are logged, the Analytics navigation metrics
+Until step 30 has run and trips are logged, the Analytics navigation metrics
 show "No data yet" and list the columns they expect.
 
 Data files, only when you need them:

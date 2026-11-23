@@ -586,6 +586,8 @@ class _UsersScreenState extends State<UsersScreen> {
 
   Widget _kioskBox() {
     final rows = _filteredKiosk;
+    // Only once kiosk_sessions has a device_code column.
+    final withCode = _kiosk.any((k) => k.hasDeviceCodeColumn);
     return DataTableCard(
       title: 'Kiosk Sessions (${rows.length})',
       isLoading: _loading,
@@ -600,18 +602,23 @@ class _UsersScreenState extends State<UsersScreen> {
           ('ended', 'Ended'),
         ], (v) => setState(() => _kioskStatus = v)),
       ],
-      columns: const [
-        DataColumn2(label: Text('Session ID'), size: ColumnSize.M),
-        DataColumn2(label: Text('Started At'), size: ColumnSize.M),
-        DataColumn2(label: Text('Ended At'), size: ColumnSize.M),
-        DataColumn2(label: Text('Duration'), size: ColumnSize.S),
-        DataColumn2(label: Text('Routes'), size: ColumnSize.S),
+      columns: [
+        const DataColumn2(label: Text('Session ID'), size: ColumnSize.M),
+        if (withCode)
+          const DataColumn2(label: Text('Device Code'), size: ColumnSize.M),
+        const DataColumn2(label: Text('Started At'), size: ColumnSize.M),
+        const DataColumn2(label: Text('Ended At'), size: ColumnSize.M),
+        const DataColumn2(label: Text('Duration'), size: ColumnSize.S),
+        const DataColumn2(label: Text('Routes'), size: ColumnSize.S),
       ],
       rows: [
         for (final k in rows)
           DataRow2(
             cells: [
               DataCell(Text(shortId(k.id))),
+              if (withCode)
+                DataCell(Text(shortDeviceCode(k.deviceCode),
+                    overflow: TextOverflow.ellipsis)),
               DataCell(Text(_fmtDateTime(k.startedAt))),
               DataCell(Text(k.isActive ? '— (active)' : _fmtDateTime(k.endedAt))),
               DataCell(Text(_fmtDuration(k.duration))),

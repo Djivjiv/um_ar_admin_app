@@ -5,13 +5,14 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/no_rooms_buildings.dart';
 import '../../../core/utils/ui_helpers.dart';
+import '../../../data/repositories/building_delete.dart';
 import '../../../data/repositories/building_repository.dart';
 import '../../../data/repositories/paged_query.dart';
 import '../../../domain/models/building_model.dart';
 import '../../widgets/active_filter_dropdown.dart';
-import '../../widgets/confirm_dialog.dart';
 import '../../widgets/slide_panel.dart';
 import '../../widgets/status_badge.dart';
+import 'building_delete_dialog.dart';
 import 'building_form.dart';
 
 class BuildingsScreen extends StatefulWidget {
@@ -50,20 +51,19 @@ class _BuildingsScreenState extends State<BuildingsScreen> {
   }
 
   Future<void> _delete(BuildingModel b) async {
-    final ok = await ConfirmDialog.show(
-      context,
-      itemName: b.name,
-      message: 'Floor plan nodes linked to its rooms and facilities will be '
-          'unlinked. This action cannot be undone.',
-    );
+    final ok =
+        await BuildingDeleteDialog.show(context, building: b, repo: _repo);
     if (!ok) return;
     try {
       await _repo.delete(b.id!);
       if (mounted) context.showSuccess('Building deleted');
-      _reload();
+    } on BuildingDeleteException catch (e) {
+      if (mounted) await showBuildingDeleteFailure(context, e);
     } catch (e) {
       if (mounted) context.showError(e, onRetry: () => _delete(b));
     }
+    // Some steps may have run even when a later one failed.
+    _reload();
   }
 
   @override
@@ -235,6 +235,15 @@ class _BuildingCard extends StatelessWidget {
                     if (building.isAccessible)
                       const Icon(Icons.accessible,
                           size: 14, color: AppColors.infoBlue),
+                    if (!building.hasPosition) ...[
+                      const SizedBox(width: 12),
+                      const Icon(Icons.location_off,
+                          size: 13, color: AppColors.warningAmber),
+                      const SizedBox(width: 4),
+                      const Text(kNoLocationYet,
+                          style: TextStyle(
+                              fontSize: 11, color: AppColors.warningAmber)),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 8),

@@ -87,6 +87,10 @@ void main() {
       before('navigation_evaluation.sql', 'visitor_sessions.sql');
       before('navigation_evaluation.sql', 'sus_once_per_person.sql');
       before('user_roles.sql', 'floor_plan_distances.sql');
+      before('user_roles.sql', 'announcements.sql');
+      before('announcements.sql', 'kiosk_announcements_read.sql');
+      before('announcements.sql', 'buildings_has_indoor_map.sql');
+      before('buildings_has_indoor_map.sql', 'buildings_lat_lng_optional.sql');
     });
 
     test('entrance_links.sql keeps the index off, with a duplicate check', () {

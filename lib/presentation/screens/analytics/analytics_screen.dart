@@ -22,14 +22,12 @@ class _AnalyticsData {
   final TripSummary trips;
   final UserDistribution userDistribution;
   final int tripsToday;
-  final int totalUsers;
   final NavigationMetrics navigationMetrics;
 
   _AnalyticsData({
     required this.trips,
     required this.userDistribution,
     required this.tripsToday,
-    required this.totalUsers,
     required this.navigationMetrics,
   });
 }
@@ -55,15 +53,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       _repo.getTripSummary(from: span.from, to: span.to),
       _repo.getUserDistribution(from: span.from, to: span.to),
       _repo.getTripsTodayCount(),
-      _repo.getTotalUsersCount(),
       _repo.getNavigationMetrics(from: span.from, to: span.to),
     ]);
     return _AnalyticsData(
       trips: results[0] as TripSummary,
       userDistribution: results[1] as UserDistribution,
       tripsToday: results[2] as int,
-      totalUsers: results[3] as int,
-      navigationMetrics: results[4] as NavigationMetrics,
+      navigationMetrics: results[3] as NavigationMetrics,
     );
   }
 

@@ -31,7 +31,14 @@ class _TagInputState extends State<TagInput> {
   void initState() {
     super.initState();
     _tags = List<String>.from(widget.initialTags);
-    _focusNode.addListener(() => setState(() {}));
+    _focusNode.addListener(() {
+      // Leaving the field keeps what was typed, as Enter would.
+      if (!_focusNode.hasFocus) _addTag(_controller.text);
+      setState(() {});
+    });
+    // Text not yet turned into a pill still counts, so a form saved before
+    // Enter keeps it.
+    _controller.addListener(() => widget.onChanged(_value));
   }
 
   @override
@@ -39,6 +46,15 @@ class _TagInputState extends State<TagInput> {
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  /// The pills plus the text still being typed.
+  List<String> get _value {
+    final pending = _controller.text.trim();
+    return [
+      ..._tags,
+      if (pending.isNotEmpty && !_tags.contains(pending)) pending,
+    ];
   }
 
   void _addTag(String raw) {
@@ -51,12 +67,12 @@ class _TagInputState extends State<TagInput> {
       _tags.add(value);
       _controller.clear();
     });
-    widget.onChanged(_tags);
+    widget.onChanged(_value);
   }
 
   void _removeTag(String tag) {
     setState(() => _tags.remove(tag));
-    widget.onChanged(_tags);
+    widget.onChanged(_value);
   }
 
   @override

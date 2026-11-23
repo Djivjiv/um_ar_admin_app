@@ -30,15 +30,18 @@ String entranceNodeLabel(IndoorNodeModel n, Map<int, FloorPlanModel> plans) {
   return 'Floor ${indoorNodeFloor(n, plans)} · $title';
 }
 
-/// Why the form can't save as filled in, or null when it can.
+/// Why the form can't save as filled in, or null when it can. An entrance of
+/// a building without an indoor map ([hasIndoorMap] false) needs no indoor
+/// node.
 String? entranceFormError({
   required bool isEntrance,
   required String? buildingId,
   required String? indoorNodeId,
+  bool hasIndoorMap = true,
 }) {
   if (!isEntrance) return null;
   if ((buildingId ?? '').isEmpty) return 'Select the building first.';
-  if ((indoorNodeId ?? '').isEmpty) {
+  if (hasIndoorMap && (indoorNodeId ?? '').isEmpty) {
     return 'Choose the indoor entrance node this entrance leads into.';
   }
   return null;
@@ -140,12 +143,14 @@ class EntranceStatusRow {
 /// The status of each active entrance in [entrances], ordered by building
 /// then id. With [activeBuildingIds], entrances of other buildings are left
 /// out, so inactive buildings stay hidden; one with no building stays in,
-/// because it needs fixing.
+/// because it needs fixing. Entrances of [noIndoorMapBuildingIds] (buildings
+/// with `has_indoor_map` false) are left out too: they need no indoor node.
 List<EntranceStatusRow> entranceStatusList({
   required Iterable<OutdoorNodeModel> entrances,
   required Iterable<IndoorNodeModel> indoorNodes,
   required Map<int, FloorPlanModel> plans,
   Set<int>? activeBuildingIds,
+  Set<int> noIndoorMapBuildingIds = const {},
 }) {
   final byId = {for (final n in indoorNodes) n.id: n};
   final holders = <String, List<String>>{};
@@ -199,6 +204,7 @@ List<EntranceStatusRow> entranceStatusList({
         !activeBuildingIds.contains(buildingId)) {
       continue;
     }
+    if (noIndoorMapBuildingIds.contains(buildingId)) continue;
     rows.add(rowFor(e, buildingId));
   }
   rows.sort((a, b) {

@@ -7,6 +7,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/date_range.dart';
+import '../../../core/utils/short_code.dart';
 import '../../../core/utils/ui_helpers.dart';
 import '../../../data/repositories/analytics_repository.dart' show ChartPoint;
 import '../../../data/repositories/kiosk_repository.dart';
@@ -793,6 +794,8 @@ class _SessionsTabState extends State<_SessionsTab>
     super.build(context);
     if (_error != null) return _ErrorView(error: _error!, onRetry: _load);
     final loading = _loading;
+    // Only once kiosk_sessions has a device_code column.
+    final withCode = _sessions.any((s) => s.hasDeviceCodeColumn);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -840,24 +843,30 @@ class _SessionsTabState extends State<_SessionsTab>
                 label: Text(_exporting ? 'Exporting…' : 'Export Excel'),
               ),
             ],
-            columns: const [
-              DataColumn2(label: Text('Start Time'), size: ColumnSize.M),
-              DataColumn2(label: Text('Duration'), size: ColumnSize.S),
-              DataColumn2(
+            columns: [
+              const DataColumn2(label: Text('Start Time'), size: ColumnSize.M),
+              if (withCode)
+                const DataColumn2(
+                    label: Text('Device Code'), size: ColumnSize.S),
+              const DataColumn2(label: Text('Duration'), size: ColumnSize.S),
+              const DataColumn2(
                   label: Text('Searches'), size: ColumnSize.S, numeric: true),
-              DataColumn2(
+              const DataColumn2(
                   label: Text('Routes'), size: ColumnSize.S, numeric: true),
-              DataColumn2(
+              const DataColumn2(
                   label: Text('Destinations Viewed'),
                   size: ColumnSize.S,
                   numeric: true),
-              DataColumn2(label: Text('Feedback'), size: ColumnSize.S),
+              const DataColumn2(label: Text('Feedback'), size: ColumnSize.S),
             ],
             rows: [
               for (final s in _sessions)
                 DataRow2(
                   cells: [
                     DataCell(Text(_fmtDateTime(s.startedAt))),
+                    if (withCode)
+                      DataCell(Text(shortDeviceCode(s.deviceCode),
+                          overflow: TextOverflow.ellipsis)),
                     DataCell(Text(s.isActive && s.startedAt != null
                         ? 'In progress'
                         : _fmtDuration(s.duration))),
@@ -993,9 +1002,13 @@ class _AnalyticsTabState extends State<_AnalyticsTab>
             icon: Icons.timer_outlined,
             title: 'Avg Session Duration',
             value: _fmtDuration(a.averageDuration),
-            subtitle: a.averageDuration == null
-                ? 'No ended sessions yet'
-                : 'From ${a.sessionsWithDuration} ended sessions',
+            subtitle: [
+              a.averageDuration == null
+                  ? 'No ended sessions yet'
+                  : 'From ${a.sessionsWithDuration} ended sessions',
+              if (a.staleRestarts > 0)
+                '${a.staleRestarts} closed after a restart left out',
+            ].join('. '),
             iconColor: AppColors.accentGold,
           ),
           StatCard(

@@ -24,6 +24,11 @@ class FakePostgrest {
   /// Tables that fill in `id` on insert, as a column default does.
   final Set<String> generatedIds = {};
 
+  /// Postgres array (text[]) columns per table. A write giving one of them
+  /// anything but a JSON array or null fails as Postgres does: "malformed
+  /// array literal".
+  final Map<String, Set<String>> arrayColumns = {};
+
   /// "METHOD table" keys that fail with [failureMessage] while listed.
   final Set<String> failing = {};
   String failureMessage = 'server exploded';
@@ -109,6 +114,9 @@ class FakePostgrest {
       case 'PATCH':
         if (blocked) return _rowsResponse(const [], request);
         final values = jsonDecode(request.body) as Map<String, dynamic>;
+        if (_notAnArray(table, values) case final bad?) {
+          return _json(bad, 400, request);
+        }
         for (final r in matched) {
           r.addAll(values);
         }
@@ -116,7 +124,11 @@ class FakePostgrest {
             ? _rowsResponse(matched, request)
             : http.Response('', 204, request: request);
       case 'POST':
-        rows.add(jsonDecode(request.body) as Map<String, dynamic>);
+        final inserted = jsonDecode(request.body) as Map<String, dynamic>;
+        if (_notAnArray(table, inserted) case final bad?) {
+          return _json(bad, 400, request);
+        }
+        rows.add(inserted);
         if (generatedIds.contains(table)) {
           rows.last['id'] ??= 'generated-${rows.length}';
         }
@@ -132,6 +144,21 @@ class FakePostgrest {
     }
     return _json(
         {'message': 'unsupported ${request.method}'}, 501, request);
+  }
+
+  /// Postgres's error for the first [arrayColumns] value in [values] that is
+  /// not a list of strings (or null), or null when they all are.
+  Map<String, dynamic>? _notAnArray(String table, Map<String, dynamic> values) {
+    for (final column in arrayColumns[table] ?? const <String>{}) {
+      final v = values[column];
+      if (v == null || (v is List && v.every((e) => e is String))) continue;
+      return {
+        'code': '22P02',
+        'message': 'malformed array literal: "$v"',
+        'details': 'Array value must start with "{" or dimension information.',
+      };
+    }
+    return null;
   }
 
   http.Response _rowsResponse(

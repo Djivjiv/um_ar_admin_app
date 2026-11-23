@@ -16,12 +16,17 @@ class EntranceStatusSection extends StatelessWidget {
   /// The display name of a building id.
   final String Function(int? buildingId) buildingName;
 
+  /// Buildings marked as having no indoor map; [rows] leaves their entrances
+  /// out.
+  final int noIndoorMapBuildings;
+
   const EntranceStatusSection({
     super.key,
     required this.rows,
     required this.error,
     required this.onRetry,
     required this.buildingName,
+    this.noIndoorMapBuildings = 0,
   });
 
   static const _title = TextStyle(fontSize: 13, fontWeight: FontWeight.bold);
@@ -104,6 +109,15 @@ class EntranceStatusSection extends StatelessWidget {
                   'indoor node. Fix the others in the Campus Map editor.',
           style: _small,
         ),
+        if (noIndoorMapBuildings > 0)
+          Text(
+            noIndoorMapBuildings == 1
+                ? '1 building is marked as having no indoor map. Its '
+                    'entrances are not checked.'
+                : '$noIndoorMapBuildings buildings are marked as having no '
+                    'indoor map. Their entrances are not checked.',
+            style: _small,
+          ),
         ..._grouped(unlinked),
         if (all.isNotEmpty)
           Theme(

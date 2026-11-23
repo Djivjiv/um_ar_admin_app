@@ -309,11 +309,12 @@ notify pgrst, 'reload schema';
 --    RUN THE SCHEMA EXPORT QUERIES (section A) FIRST, and compare. No SQL
 --    file in any of the three repos creates these tables or their policies,
 --    so nothing here is a guess at what they are now.
---      buildings, rooms, announcements, indoor_nodes, indoor_edges,
---      outdoor_nodes, outdoor_edges, building_floors (the floors and floor
---      plans table), and also about_um, facility_content, survey_questions.
---    The user app and the kiosk only read these (the kiosk reads only
---    active announcements, see its kiosk_announcements_read.sql). The pattern
+--      buildings, rooms, indoor_nodes, indoor_edges, outdoor_nodes,
+--      outdoor_edges, building_floors (the floors and floor plans table),
+--      and also about_um, facility_content, survey_questions.
+--    (announcements is not one of them: db/announcements.sql creates it
+--    with its own admin-only write and active-only public read policies.)
+--    The user app and the kiosk only read these. The pattern
 --    below is the one used in step 4. Uncomment one table at a time, only
 --    once the export shows nothing else depends on its current policies, and
 --    drop the old open policies by name (from the export) in the same run.
@@ -326,9 +327,8 @@ notify pgrst, 'reload schema';
 --   using (public.is_admin()) with check (public.is_admin());
 --
 -- Same three statements, with the table name changed, for: rooms,
--- announcements (keep the kiosk's "active only" read policy), indoor_nodes,
--- indoor_edges, outdoor_nodes, outdoor_edges, building_floors, about_um,
--- facility_content, survey_questions.
+-- indoor_nodes, indoor_edges, outdoor_nodes, outdoor_edges, building_floors,
+-- about_um, facility_content, survey_questions.
 --
 -- Storage buckets (buildings, floor plan images) have their own policies on
 -- storage.objects; check those in the export too.

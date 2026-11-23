@@ -137,9 +137,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final cards = <Widget>[
           StatCard(
             icon: Icons.school,
-            title: 'Total Users',
+            title: 'Active Students',
             value: blank ? '—' : '${s.students}',
-            subtitle: 'Active students',
+            subtitle: 'Student accounts',
           ),
           StatCard(
             icon: Icons.verified_user,

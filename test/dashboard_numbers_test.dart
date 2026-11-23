@@ -10,6 +10,7 @@ import 'package:um_ar_admin/domain/models/kiosk_session_model.dart';
 import 'package:um_ar_admin/presentation/screens/analytics/analytics_screen.dart';
 import 'package:um_ar_admin/presentation/screens/dashboard/dashboard_screen.dart';
 import 'package:um_ar_admin/presentation/screens/kiosk/kiosk_management_screen.dart';
+import 'package:um_ar_admin/presentation/widgets/stat_card.dart';
 
 import 'support/fake_postgrest.dart';
 
@@ -233,6 +234,25 @@ void main() {
       expect(find.text('Visitor sessions'), findsNothing);
     });
 
+    testWidgets('names the student count Active Students', (tester) async {
+      db.tables['user_profiles'] = [
+        {'id': 'u1', 'role': 'student', 'is_active': true},
+        {'id': 'u2', 'role': 'Student'},
+        {'id': 'u3', 'role': 'student', 'is_active': false},
+        {'id': 'u4', 'role': 'employee', 'is_active': true},
+      ];
+      await pumpScreen(tester, const DashboardScreen());
+      expect(find.text('Total Users'), findsNothing);
+      final card = find.ancestor(
+          of: find.text('Active Students'), matching: find.byType(StatCard));
+      expect(card, findsOneWidget);
+      expect(
+          find.descendant(of: card, matching: find.text('Student accounts')),
+          findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('2')),
+          findsOneWidget);
+    });
+
     testWidgets('labels the status counts as active', (tester) async {
       await pumpScreen(tester, const DashboardScreen());
       expect(find.text('Active Outdoor Nodes'), findsOneWidget);
@@ -426,6 +446,11 @@ void main() {
           findsOneWidget);
       expect(find.textContaining('one per user_id, or per device_code'),
           findsOneWidget);
+    });
+
+    testWidgets('does not count accounts it never shows', (tester) async {
+      await pumpScreen(tester, const AnalyticsScreen());
+      expect(db.requestCount('HEAD user_profiles'), 0);
     });
   });
 

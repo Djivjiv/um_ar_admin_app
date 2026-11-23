@@ -6,10 +6,14 @@ List<String> parseStringList(dynamic value) {
     return value.map((e) => e?.toString() ?? '').where((e) => e.isNotEmpty).toList();
   }
   if (value is String && value.isNotEmpty) {
-    // Postgres array literal fallback: {a,b,c}
-    final trimmed = value.replaceAll(RegExp(r'^\{|\}$'), '');
-    if (trimmed.isEmpty) return <String>[];
-    return trimmed.split(',').map((e) => e.trim().replaceAll('"', '')).toList();
+    // Postgres array literal fallback: {a,b,c}, or a JSON-style [a,b,c].
+    final trimmed = value.trim().replaceAll(RegExp(r'^[{\[]|[}\]]$'), '');
+    if (trimmed.trim().isEmpty) return <String>[];
+    return trimmed
+        .split(',')
+        .map((e) => e.trim().replaceAll('"', ''))
+        .where((e) => e.isNotEmpty)
+        .toList();
   }
   return <String>[];
 }

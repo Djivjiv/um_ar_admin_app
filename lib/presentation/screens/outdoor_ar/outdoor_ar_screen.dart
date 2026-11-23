@@ -415,12 +415,20 @@ class _OutdoorArScreenState extends State<OutdoorArScreen> {
         activeBuildingIds: _buildingsError != null
             ? null
             : {for (final b in _buildings) ?b.id},
+        noIndoorMapBuildingIds: {
+          for (final b in _noIndoorMapBuildings) ?b.id,
+        },
       );
       if (mounted) setState(() => _entranceRows = rows);
     } catch (e) {
       if (mounted) setState(() => _entrancesError = e);
     }
   }
+
+  /// Active buildings marked as having no indoor map. Their entrances need no
+  /// indoor node, so the entrance check leaves them out.
+  Iterable<BuildingModel> get _noIndoorMapBuildings =>
+      _buildings.where((b) => !b.hasIndoorMap);
 
   bool get _entrancesNeedWork =>
       _entrancesError != null ||
@@ -1183,7 +1191,8 @@ class _OutdoorArScreenState extends State<OutdoorArScreen> {
     List<Widget> buildingRows(List<int> ids, String why) => [
           for (final id in ids)
             if (_buildingById(id) case final b?)
-              row(_buildingDisplayText(b), why, () {
+              row(_buildingDisplayText(b),
+                  b.hasPosition ? why : '$why · $kNoLocationYet', () {
                 final nodes = [
                   for (final n in _nodes.values)
                     if (n.buildingId == id && n.isActive) n.id!,
@@ -1264,6 +1273,7 @@ class _OutdoorArScreenState extends State<OutdoorArScreen> {
           rows: _entranceRows,
           error: _entrancesError,
           onRetry: _loadEntrances,
+          noIndoorMapBuildings: _noIndoorMapBuildings.length,
           buildingName: (id) => id == null
               ? 'No building'
               : _buildingById(id)?.name ?? 'Building #$id',

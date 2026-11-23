@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/config/supabase_config.dart';
 import '../../domain/models/building_model.dart';
+import 'building_delete.dart';
 import 'indoor_link_cleanup.dart';
 import 'paged_query.dart';
 import 'repository_exception.dart';
@@ -30,22 +31,34 @@ class BuildingRepository {
           (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       return list;
     } catch (e) {
-      throw RepositoryException('Failed to load buildings', e);
+      throw RepositoryException(
+          'Failed to load buildings: ${describeError(e)}', e);
     }
+  }
+
+  /// The database's own message for a failed save, plus what to do when
+  /// `lat` / `lng` are still required (db/buildings_lat_lng_optional.sql not
+  /// run).
+  static String _saveError(String what, Object e) {
+    final message = describeError(e);
+    final needsPosition = e is PostgrestException &&
+        e.code == '23502' &&
+        RegExp(r'"(lat|lng)"').hasMatch(e.message);
+    return needsPosition
+        ? 'Failed to $what: $message. Run db/buildings_lat_lng_optional.sql '
+            'in the Supabase SQL editor so a building can be saved without a '
+            'position.'
+        : 'Failed to $what: $message';
   }
 
   Future<BuildingModel> create(BuildingModel building) async {
     try {
-      final row = await _client
-          .from(_table)
-          .insert(building.toJson()..remove('id'))
-          .select()
-          .single();
+      final row = await _withIndoorMapIfThere(
+          building.toJson()..remove('id'),
+          (payload) => _client.from(_table).insert(payload).select().single());
       return BuildingModel.fromJson(row);
-    } on PostgrestException catch (e) {
-      throw RepositoryException('Failed to create building: ${e.message}', e);
     } catch (e) {
-      throw RepositoryException('Failed to create building: $e', e);
+      throw RepositoryException(_saveError('create building', e), e);
     }
   }
 
@@ -71,11 +84,8 @@ class BuildingRepository {
         ..remove('updated_at');
       payload['updated_at'] = DateTime.now().toUtc().toIso8601String();
 
-      final rows = await _client
-          .from(_table)
-          .update(payload)
-          .eq('id', idValue)
-          .select();
+      final rows = await _withIndoorMapIfThere(payload,
+          (p) => _client.from(_table).update(p).eq('id', idValue).select());
 
       final list = rows as List;
       if (list.isEmpty) {
@@ -87,10 +97,23 @@ class BuildingRepository {
       return BuildingModel.fromJson(list.first as Map<String, dynamic>);
     } on RepositoryException {
       rethrow;
-    } on PostgrestException catch (e) {
-      throw RepositoryException('Failed to update building: ${e.message}', e);
     } catch (e) {
-      throw RepositoryException('Failed to update building: $e', e);
+      throw RepositoryException(_saveError('update building', e), e);
+    }
+  }
+
+  /// Runs [write] with [payload], and again without `has_indoor_map` when that
+  /// column is missing (db/buildings_has_indoor_map.sql not run), so buildings
+  /// still save. The returned row then reads as having an indoor map.
+  Future<T> _withIndoorMapIfThere<T>(
+    Map<String, dynamic> payload,
+    Future<T> Function(Map<String, dynamic> payload) write,
+  ) async {
+    try {
+      return await write(payload);
+    } catch (e) {
+      if (!isMissingColumn(e, 'has_indoor_map')) rethrow;
+      return write(Map.of(payload)..remove('has_indoor_map'));
     }
   }
 
@@ -172,27 +195,19 @@ class BuildingRepository {
           table: LinkedTable.facilities, ids: await _idsIn('facilities', id));
       return rooms.length + facilities.length;
     } catch (e) {
-      throw RepositoryException('Failed to check linked indoor nodes', e);
+      throw RepositoryException(
+          'Failed to check linked indoor nodes: ${describeError(e)}', e);
     }
   }
 
-  /// Deletes the building. Its rooms and facilities may go with it (or be
-  /// orphaned), so indoor nodes pointing at them are unlinked first.
-  Future<void> delete(int id) async {
-    try {
-      await _unlinkChildrenThen(id, () async {
-        final rows =
-            await _client.from(_table).delete().eq('id', id).select('id');
-        requireAffected(rows, 'Deleting the building');
-      });
-    } on RepositoryException {
-      rethrow;
-    } on PostgrestException catch (e) {
-      throw RepositoryException('Failed to delete building: ${e.message}', e);
-    } catch (e) {
-      throw RepositoryException('Failed to delete building', e);
-    }
-  }
+  /// What deleting building [id] would remove, for the confirmation.
+  Future<BuildingDeletePlan> planDelete(int id) =>
+      BuildingDeleter(_client).plan(id);
+
+  /// Deletes the building and every row that points at it, dependents
+  /// first (see [BuildingDeleter]). A failed step throws a
+  /// [BuildingDeleteException] naming it and what was already removed.
+  Future<void> delete(int id) => BuildingDeleter(_client).delete(id);
 
   /// Uploads [bytes] to the `buildings` storage bucket and returns a public URL.
   Future<String> uploadImage(String fileName, Uint8List bytes) async {
@@ -206,7 +221,8 @@ class BuildingRepository {
           );
       return _client.storage.from(_bucket).getPublicUrl(path);
     } catch (e) {
-      throw RepositoryException('Failed to upload building image', e);
+      throw RepositoryException(
+          'Failed to upload building image: ${describeError(e)}', e);
     }
   }
 }

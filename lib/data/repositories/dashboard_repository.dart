@@ -239,7 +239,7 @@ class DashboardRepository {
 
   // ---- Row 1 -------------------------------------------------------------
 
-  /// The account counts follow [countActiveAccounts], as Analytics does.
+  /// The account counts follow [countActiveAccounts].
   /// Kiosk sessions are those started in the last [rangeDays] days, today
   /// included: the Daily Trips range.
   Future<DashboardTopStats> getTopStats({int rangeDays = 7}) async {

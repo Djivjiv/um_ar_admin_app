@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/ui_helpers.dart';
 import '../../../data/repositories/building_repository.dart';
 import '../../../domain/models/building_model.dart';
@@ -7,6 +8,36 @@ import '../../widgets/confirm_dialog.dart';
 import '../../widgets/form_input.dart';
 import '../../widgets/image_upload.dart';
 import '../../widgets/tag_input.dart';
+
+/// [text] as a number, or null when it is empty. Not a number gives null
+/// too: the validators below reject that before saving.
+double? parseOptionalNumber(String text) => double.tryParse(text.trim());
+
+/// Why [text] can't be saved as a latitude ([isLatitude]) or longitude,
+/// or null when it can. [other] is the other coordinate: both are needed,
+/// or neither.
+String? coordinateProblem(String text, String other,
+    {required bool isLatitude}) {
+  final name = isLatitude ? 'Latitude' : 'Longitude';
+  final limit = isLatitude ? 90 : 180;
+  if (text.trim().isEmpty) {
+    return other.trim().isEmpty
+        ? null
+        : 'Enter the $name too, or clear both.';
+  }
+  final value = parseOptionalNumber(text);
+  if (value == null) return '$name must be a number, e.g. 7.0673';
+  if (value.abs() > limit) return '$name must be between -$limit and $limit.';
+  return null;
+}
+
+/// Why [text] can't be saved as a floor count, or null when it can.
+String? floorCountProblem(String text) {
+  if (text.trim().isEmpty) return null;
+  final value = int.tryParse(text.trim());
+  if (value == null || value < 0) return 'Use a whole number, e.g. 3.';
+  return null;
+}
 
 /// Form body for creating or editing a [BuildingModel]. Pops `true` on success.
 class BuildingForm extends StatefulWidget {
@@ -35,6 +66,7 @@ class _BuildingFormState extends State<BuildingForm> {
   late List<String> _facilities;
   late bool _isAccessible;
   late bool _isActive;
+  late bool _hasIndoorMap;
   PickedImage? _pickedImage;
   String? _imageUrl;
   bool _saving = false;
@@ -57,6 +89,7 @@ class _BuildingFormState extends State<BuildingForm> {
     _facilities = List.of(b?.facilitiesList ?? const []);
     _isAccessible = b?.isAccessible ?? false;
     _isActive = b?.isActive ?? true;
+    _hasIndoorMap = b?.hasIndoorMap ?? true;
     _imageUrl = b?.imageUrl;
   }
 
@@ -100,8 +133,9 @@ class _BuildingFormState extends State<BuildingForm> {
         id: widget.building?.id,
         name: _name.text.trim(),
         shortName: _shortName.text.trim().isEmpty ? null : _shortName.text.trim(),
-        lat: double.tryParse(_lat.text.trim()),
-        lng: double.tryParse(_lng.text.trim()),
+        // Empty is null, never 0: the position is optional.
+        lat: parseOptionalNumber(_lat.text),
+        lng: parseOptionalNumber(_lng.text),
         floorCount: int.tryParse(_floorCount.text.trim()),
         openingHours:
             _openingHours.text.trim().isEmpty ? null : _openingHours.text.trim(),
@@ -111,20 +145,29 @@ class _BuildingFormState extends State<BuildingForm> {
         facilitiesList: _facilities,
         isAccessible: _isAccessible,
         isActive: _isActive,
-        imageUrl: imageUrl,
+        hasIndoorMap: _hasIndoorMap,
+        // The form edits the first photo; any others are kept.
+        imageUrls: [
+          if (imageUrl != null && imageUrl.isNotEmpty) imageUrl,
+          ...?existing?.imageUrls.skip(1),
+        ],
         // Edited on the Campus Map, not here. toJson writes them, so leaving
         // them out would clear them on every save.
         labelLat: existing?.labelLat,
         labelLng: existing?.labelLng,
         displayName: existing?.displayName,
       );
-      if (_isEdit) {
-        await _repo.update(model);
-      } else {
-        await _repo.create(model);
-      }
+      final saved =
+          _isEdit ? await _repo.update(model) : await _repo.create(model);
       if (!mounted) return;
-      context.showSuccess(_isEdit ? 'Building updated' : 'Building created');
+      if (!_hasIndoorMap && saved.hasIndoorMap) {
+        // has_indoor_map is missing, so the repository saved without it.
+        context.showWarning('Building saved, but "Has an indoor map" is still '
+            'on. Run db/buildings_has_indoor_map.sql in the Supabase SQL '
+            'editor, then turn it off again.');
+      } else {
+        context.showSuccess(_isEdit ? 'Building updated' : 'Building created');
+      }
       Navigator.of(context).pop(true);
     } catch (e) {
       if (mounted) context.showError(e, onRetry: _save);
@@ -160,8 +203,11 @@ class _BuildingFormState extends State<BuildingForm> {
                 child: FormInput(
                   label: 'Latitude',
                   controller: _lat,
+                  hint: 'Optional',
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
+                  validator: (v) => coordinateProblem(v ?? '', _lng.text,
+                      isLatitude: true),
                 ),
               ),
               const SizedBox(width: 12),
@@ -169,17 +215,29 @@ class _BuildingFormState extends State<BuildingForm> {
                 child: FormInput(
                   label: 'Longitude',
                   controller: _lng,
+                  hint: 'Optional',
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
+                  validator: (v) => coordinateProblem(v ?? '', _lat.text,
+                      isLatitude: false),
                 ),
               ),
             ],
+          ),
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text(
+              'Leave both empty if the building has no location yet. You '
+              'can place it later by tapping the Campus Map.',
+              style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+            ),
           ),
           const SizedBox(height: 14),
           FormInput(
             label: 'Floor Count',
             controller: _floorCount,
             keyboardType: TextInputType.number,
+            validator: (v) => floorCountProblem(v ?? ''),
           ),
           const SizedBox(height: 14),
           FormInput(label: 'Opening Hours', controller: _openingHours),
@@ -215,6 +273,15 @@ class _BuildingFormState extends State<BuildingForm> {
             title: const Text('Active'),
             value: _isActive,
             onChanged: (v) => setState(() => _isActive = v),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Has an indoor map'),
+            subtitle: const Text('Turn off for gates, fields and courts that '
+                'will never have a floor plan. Their entrances then need no '
+                'indoor node.'),
+            value: _hasIndoorMap,
+            onChanged: (v) => setState(() => _hasIndoorMap = v),
           ),
           const SizedBox(height: 16),
           Row(

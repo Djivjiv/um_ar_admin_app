@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:um_ar_admin/data/repositories/building_delete.dart';
 import 'package:um_ar_admin/data/repositories/building_repository.dart';
 import 'package:um_ar_admin/data/repositories/facility_repository.dart';
 import 'package:um_ar_admin/data/repositories/floor_plan_repository.dart';
@@ -172,12 +173,22 @@ void main() {
       expect(linkOf('unrelated'), 2, reason: 'room 2 is in another building');
     });
 
-    test('puts every link back when the delete fails', () async {
+    // A building delete runs many steps and Supabase has no client-side
+    // transaction, so a failure stops and reports what was already done
+    // instead of trying to put it all back.
+    test('a failed delete stops and says the links were already cleared',
+        () async {
       db.failing.add('DELETE buildings');
       await expectLater(
-          BuildingRepository().delete(7), throwsA(isA<Object>()));
-      expect(linkOf('to-room'), 1);
-      expect(linkOf('to-facility'), 1);
+        BuildingRepository().delete(7),
+        throwsA(isA<BuildingDeleteException>()
+            .having((e) => e.step, 'step', 'delete the building')
+            .having((e) => e.removed.join('; '), 'removed',
+                contains('indoor nodes of other buildings unlinked'))),
+      );
+      expect(db.tables['buildings'], hasLength(1));
+      expect(linkOf('to-room'), isNull);
+      expect(linkOf('unrelated'), 2);
     });
   });
 

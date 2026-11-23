@@ -65,7 +65,7 @@ Color _nodeColor(String? type) {
 
 enum _Tab { nodes, edges, route }
 
-enum _EditorMode { none, addNode, addEdge }
+enum _EditorMode { none, addNode, addEdge, placeBuilding }
 
 enum _RouteTarget { building, node }
 
@@ -100,6 +100,9 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
 
   _Tab _tab = _Tab.nodes;
   _EditorMode _mode = _EditorMode.none;
+
+  /// The building the next map tap places, in [_EditorMode.placeBuilding].
+  String? _placingBuildingId;
 
   String? _selectedNodeId;
   String _nodeSearch = '';
@@ -262,6 +265,41 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
     }
   }
 
+  /// Waits for a map tap to set [b]'s position.
+  void _startPlacing(BuildingModel b) {
+    setState(() {
+      _mode = _EditorMode.placeBuilding;
+      _placingBuildingId = b.id?.toString();
+      _edgeFromId = null;
+      _edgeToId = null;
+    });
+  }
+
+  /// Saves [point] as the position of the building being placed.
+  Future<void> _placeBuilding(LatLng point) async {
+    final b = _buildingById(_placingBuildingId);
+    setState(() {
+      _mode = _EditorMode.none;
+      _placingBuildingId = null;
+    });
+    if (b == null) return;
+    try {
+      final updated = await _buildingRepo
+          .update(b.withPosition(point.latitude, point.longitude));
+      if (!mounted) return;
+      setState(() {
+        _buildings = [
+          for (final x in _buildings) if (x.id == updated.id) updated else x,
+        ];
+      });
+      context.showSuccess('${b.name} placed on the map');
+    } catch (e) {
+      if (mounted) {
+        context.showError(e, onRetry: () => _placeBuilding(point));
+      }
+    }
+  }
+
   void _locateBuilding(BuildingModel b) {
     if (b.lat == null || b.lng == null) {
       context.showError('This building has no coordinates yet.');
@@ -319,6 +357,9 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
         return _edgeFromId == null
             ? 'Click the FROM node, then click the TO node'
             : 'Now click the TO node';
+      case _EditorMode.placeBuilding:
+        final b = _buildingById(_placingBuildingId);
+        return 'Click the map where ${b?.name ?? 'the building'} is';
       case _EditorMode.none:
         return '';
     }
@@ -327,6 +368,10 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
   // --- node CRUD -----------------------------------------------------
 
   Future<void> _handleMapTap(LatLng point) async {
+    if (_mode == _EditorMode.placeBuilding) {
+      await _placeBuilding(point);
+      return;
+    }
     if (_mode == _EditorMode.addNode) {
       final model = await showDialog<OutdoorNodeModel>(
         context: context,
@@ -715,25 +760,30 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
         border: Border.all(color: AppColors.border),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              _tabButton('Nodes', _Tab.nodes),
-              _tabButton('Edges', _Tab.edges),
-              _tabButton('Test Route', _Tab.route),
-            ],
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: switch (_tab) {
-              _Tab.nodes => _nodesTab(),
-              _Tab.edges => _edgesTab(),
-              _Tab.route => _routeTab(),
-            },
-          ),
-        ],
+      // The panel's list tiles paint their ink here, not under the white
+      // box, which would hide it.
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                _tabButton('Nodes', _Tab.nodes),
+                _tabButton('Edges', _Tab.edges),
+                _tabButton('Test Route', _Tab.route),
+              ],
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: switch (_tab) {
+                _Tab.nodes => _nodesTab(),
+                _Tab.edges => _edgesTab(),
+                _Tab.route => _routeTab(),
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1152,6 +1202,10 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
                       style: const TextStyle(
                           fontSize: 10, color: AppColors.textSecondary),
                       overflow: TextOverflow.ellipsis),
+                if (!b.hasPosition)
+                  const Text(kNoLocationYet,
+                      style: TextStyle(
+                          fontSize: 10, color: AppColors.warningAmber)),
               ],
             ),
           ),
@@ -1162,12 +1216,20 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
             onPressed: () =>
                 setState(() => _selectedBuildingId = b.id?.toString()),
           ),
-          IconButton(
-            tooltip: 'Locate',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.my_location, size: 15),
-            onPressed: () => _locateBuilding(b),
-          ),
+          if (b.hasPosition)
+            IconButton(
+              tooltip: 'Locate',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.my_location, size: 15),
+              onPressed: () => _locateBuilding(b),
+            )
+          else
+            IconButton(
+              tooltip: 'Place on map',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.add_location_alt, size: 15),
+              onPressed: () => _startPlacing(b),
+            ),
         ],
       ),
     );
@@ -1628,7 +1690,8 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
         // Center the marker box on the exact coordinate…
         alignment: Alignment.center,
         child: IgnorePointer(
-          ignoring: _mode == _EditorMode.addNode,
+          ignoring: _mode == _EditorMode.addNode ||
+              _mode == _EditorMode.placeBuilding,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => _handleNodeTap(n),
@@ -1824,8 +1887,11 @@ class _SelectedBuildingPanelState extends State<_SelectedBuildingPanel> {
           ),
           const Divider(height: 18),
           Text(
-            'Building: ${b.lat?.toStringAsFixed(6) ?? '—'}, '
-            '${b.lng?.toStringAsFixed(6) ?? '—'}',
+            b.hasPosition
+                ? 'Building: ${b.lat!.toStringAsFixed(6)}, '
+                    '${b.lng!.toStringAsFixed(6)}'
+                : 'Building: $kNoLocationYet. Use Place on map in the list '
+                    'below.',
             style:
                 const TextStyle(fontSize: 10, color: AppColors.textSecondary),
           ),
@@ -1927,7 +1993,20 @@ class _CampusNodeDialogState extends State<CampusNodeDialog> {
     }
   }
 
+  /// The chosen building, once the building list has loaded.
+  BuildingModel? get _building {
+    for (final b in _buildings) {
+      if (b.id?.toString() == _buildingId) return b;
+    }
+    return null;
+  }
+
+  /// The chosen building is marked as having no indoor map, so the entrance
+  /// gets no indoor node. Unknown (list not loaded) counts as having one.
+  bool get _noIndoorMap => _building?.hasIndoorMap == false;
+
   IndoorNodeModel? get _selectedIndoorNode {
+    if (_noIndoorMap) return null;
     for (final n in _entranceData?.entranceNodes ?? const <IndoorNodeModel>[]) {
       if (n.id == _indoorNodeId) return n;
     }
@@ -2129,12 +2208,23 @@ class _CampusNodeDialogState extends State<CampusNodeDialog> {
     );
   }
 
-  /// The required "Indoor entrance node" picker.
+  /// The required "Indoor entrance node" picker, or a note when the building
+  /// has no indoor map.
   Widget _indoorNodePicker() {
     const small = TextStyle(fontSize: 11, color: AppColors.textSecondary);
     if (int.tryParse(_buildingId ?? '') == null) {
       return const Text('Choose a building to pick its indoor entrance node.',
           style: small);
+    }
+    if (_noIndoorMap) {
+      final linked = _indoorNodeId ?? '';
+      return Text(
+        '${_building!.name} is marked as having no indoor map, so this '
+        'entrance needs no indoor node. To pair it, turn on "Has an indoor '
+        'map" in Buildings first.'
+        '${linked.isEmpty ? '' : ' Saving removes its link to indoor node $linked.'}',
+        style: small,
+      );
     }
     if (_loadingEntranceData) return const LinearProgressIndicator();
     final error = _entranceDataError;

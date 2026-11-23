@@ -31,9 +31,14 @@ class KioskAnalytics {
   final int totalDestinationViews;
   final int feedbackCount;
 
-  /// Average over sessions that have an `ended_at`; null if none do.
+  /// Average over sessions that have an `ended_at`, leaving out those the
+  /// kiosk closed after a restart (their end time is guessed); null if none
+  /// are left.
   final Duration? averageDuration;
   final int sessionsWithDuration;
+
+  /// Ended sessions left out of [averageDuration] as `stale_restart`.
+  final int staleRestarts;
 
   /// One point per day in the range (zero days included).
   final List<ChartPoint> dailyUsage;
@@ -62,6 +67,7 @@ class KioskAnalytics {
     this.feedbackCount = 0,
     this.averageDuration,
     this.sessionsWithDuration = 0,
+    this.staleRestarts = 0,
     this.dailyUsage = const [],
     this.peakHours = const [],
     this.topSearches = const [],
@@ -125,6 +131,38 @@ class KioskSurveySummary {
     this.recentComments = const [],
     this.available = true,
   });
+}
+
+/// The kiosk session export: a header row, then one row per session. The
+/// Device Code column is there only once `kiosk_sessions` has `device_code`.
+List<List<Object?>> kioskSessionExportRows(List<KioskSessionModel> sessions) {
+  final fmt = DateFormat('yyyy-MM-dd HH:mm:ss');
+  final withCode = sessions.any((s) => s.hasDeviceCodeColumn);
+  return [
+    [
+      'Session ID',
+      if (withCode) 'Device Code',
+      'Started At',
+      'Ended At',
+      'Duration (seconds)',
+      'Searches',
+      'Routes Calculated',
+      'Destinations Viewed',
+      'Feedback Given',
+    ],
+    for (final s in sessions)
+      [
+        s.id,
+        if (withCode) s.deviceCode == null ? '' : shortDeviceCode(s.deviceCode),
+        s.startedAt == null ? '' : fmt.format(s.startedAt!),
+        s.endedAt == null ? '' : fmt.format(s.endedAt!),
+        s.duration?.inSeconds,
+        s.searchesCount,
+        s.routesCalculated,
+        s.destinationsViewed,
+        s.feedbackGiven,
+      ],
+  ];
 }
 
 class KioskRepository {
@@ -333,13 +371,16 @@ class KioskRepository {
     var searches = 0, routes = 0, views = 0, feedback = 0;
     var durationTotal = Duration.zero;
     var withDuration = 0;
+    var staleRestarts = 0;
     for (final s in sessions) {
       searches += s.searchesCount;
       routes += s.routesCalculated;
       views += s.destinationsViewed;
       if (s.feedbackGiven) feedback++;
       final d = s.duration;
-      if (d != null) {
+      if (d != null && s.isStaleRestart) {
+        staleRestarts++;
+      } else if (d != null) {
         durationTotal += d;
         withDuration++;
       }
@@ -407,6 +448,7 @@ class KioskRepository {
       averageDuration:
           withDuration == 0 ? null : durationTotal ~/ withDuration,
       sessionsWithDuration: withDuration,
+      staleRestarts: staleRestarts,
       dailyUsage: daily,
       peakHours: [
         for (var h = 0; h < 24; h++)
@@ -498,30 +540,7 @@ class KioskRepository {
     required DateTime from,
     required DateTime to,
   }) async {
-    final fmt = DateFormat('yyyy-MM-dd HH:mm:ss');
-    final rows = <List<Object?>>[
-      [
-        'Session ID',
-        'Started At',
-        'Ended At',
-        'Duration (seconds)',
-        'Searches',
-        'Routes Calculated',
-        'Destinations Viewed',
-        'Feedback Given',
-      ],
-      for (final s in sessions)
-        [
-          s.id,
-          s.startedAt == null ? '' : fmt.format(s.startedAt!),
-          s.endedAt == null ? '' : fmt.format(s.endedAt!),
-          s.duration?.inSeconds,
-          s.searchesCount,
-          s.routesCalculated,
-          s.destinationsViewed,
-          s.feedbackGiven,
-        ],
-    ];
+    final rows = kioskSessionExportRows(sessions);
     final day = DateFormat('yyyyMMdd');
     final lastDay = to.subtract(const Duration(days: 1));
     try {

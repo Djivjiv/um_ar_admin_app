@@ -101,5 +101,8 @@ bool isMissingTable(Object e) =>
     (e.code == '42P01' || e.code == 'PGRST205' || e.code == '404');
 
 /// The most useful message in [e] for showing to an admin.
-String describeError(Object e) =>
-    e is PostgrestException ? e.message : e.toString();
+String describeError(Object e) => switch (e) {
+      PostgrestException(:final message) => message,
+      StorageException(:final message) => message,
+      _ => e.toString(),
+    };
