@@ -186,6 +186,51 @@ String unchangedScaleNote(FloorPlanModel plan) {
       : '${start}the scale is still the default ${plan.metersPerPixel} m/px.';
 }
 
+/// A typed real length further than this from the map length gets a warning.
+const double kRealLengthWarnPercent = 25;
+
+/// The real length typed in [text], or null when it is empty (not measured).
+/// Call [validateRealLength] first: an invalid value also gives null.
+double? parseRealLength(String? text) {
+  final t = (text ?? '').trim();
+  if (t.isEmpty) return null;
+  final v = double.tryParse(t);
+  return v != null && v.isFinite && v > 0 ? v : null;
+}
+
+/// Form validator for an edge's optional real length in metres. Empty is
+/// fine; anything else must be a number greater than 0.
+String? validateRealLength(String? text) {
+  final t = (text ?? '').trim();
+  if (t.isEmpty) return null;
+  final v = double.tryParse(t);
+  if (v == null || !v.isFinite) return 'Enter a number, or leave it empty';
+  if (v <= 0) return 'Enter a length greater than 0';
+  return null;
+}
+
+/// A warning when [realMeters] is more than [kRealLengthWarnPercent] away
+/// from [mapMeters], else null. No map length (an end off this floor) or no
+/// real length gives null. It never blocks saving.
+String? realLengthWarning(double? realMeters, double? mapMeters) {
+  if (realMeters == null || mapMeters == null || mapMeters <= 0) return null;
+  final diff = (realMeters - mapMeters) / mapMeters * 100;
+  if (diff.abs() <= kRealLengthWarnPercent) return null;
+  return 'This is ${diff.abs().toStringAsFixed(0)}% '
+      '${diff > 0 ? 'longer' : 'shorter'} than the map length '
+      '(${mapMeters.toStringAsFixed(1)} m). Check the measurement, the node '
+      'positions or the floor scale.';
+}
+
+/// The length of [edge] in metres for routing: its measured real length when
+/// set, else [pixels] times [metersPerPixel].
+double edgeLengthMeters(
+  IndoorEdgeModel edge,
+  double pixels,
+  double metersPerPixel,
+) =>
+    edge.realLengthM ?? pixels * metersPerPixel;
+
 /// One edge in the Check distance panel.
 class EdgeDistanceLine {
   final IndoorEdgeModel edge;
@@ -193,9 +238,14 @@ class EdgeDistanceLine {
   /// Null when a node isn't on this floor plan: a cross-building edge has one
   /// end on another image, so no pixel length exists.
   final double? pixels;
+
+  /// The calculated map length.
   final double? meters;
 
   const EdgeDistanceLine({required this.edge, this.pixels, this.meters});
+
+  /// The measured length, or null when the edge isn't measured.
+  double? get realMeters => edge.realLengthM;
 }
 
 /// Every edge in [edges], with its distance at [metersPerPixel].

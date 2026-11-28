@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/config/supabase_config.dart';
 import '../../core/utils/floor_scale.dart';
+import '../../core/utils/pillar_nodes.dart';
 import '../../domain/models/floor_plan_model.dart';
 import '../../domain/models/indoor_edge_model.dart';
 import '../../domain/models/indoor_node_model.dart';
@@ -28,6 +29,12 @@ class FloorPlanRepository {
 
   /// Turns a Supabase/Postgrest/Storage error into a human-readable message.
   String _describe(Object e) {
+    if (e is PostgrestException &&
+        e.message.contains('real_length_m') &&
+        e.message.contains('column')) {
+      return 'The indoor_edges.real_length_m column is missing. '
+          'Run db/indoor_edge_real_length.sql in the Supabase SQL editor.';
+    }
     if (e is PostgrestException && e.message.contains('meters_per_pixel')) {
       return 'The building_floors.meters_per_pixel column is missing. '
           'Run db/floor_plan_pixel_scale.sql in the Supabase SQL editor.';
@@ -313,7 +320,7 @@ class FloorPlanRepository {
     try {
       final results = await Future.wait([
         _selectAll(_indoorNodesTable,
-            'id, floor_plan_id, is_navigable, cross_building_ref'),
+            'id, floor_plan_id, is_navigable, label, cross_building_ref'),
         _selectAll(_indoorEdgesTable, 'id, from_node, to_node, floor_plan_id'),
       ]);
       final navByPlan = <int, Set<String>>{};
@@ -324,7 +331,10 @@ class FloorPlanRepository {
         final planId = (row['floor_plan_id'] as num?)?.toInt();
         if (planId == null) continue;
         nodeCount[planId] = (nodeCount[planId] ?? 0) + 1;
-        if (row['is_navigable'] != false) {
+        // Pillars are scale reference points with no edges: never part of
+        // the walking graph, so never "unconnected".
+        if (row['is_navigable'] != false &&
+            !isPillarLabel(row['label']?.toString())) {
           (navByPlan[planId] ??= {}).add(row['id'].toString());
         }
         final ref = row['cross_building_ref']?.toString().trim() ?? '';
@@ -619,6 +629,23 @@ class FloorPlanRepository {
       rethrow;
     } catch (e) {
       throw RepositoryException('Failed to delete indoor edge', e);
+    }
+  }
+
+  /// Sets the measured length of edge [id] in metres, or clears it with null.
+  Future<void> updateIndoorEdgeRealLength(String id, double? meters) async {
+    try {
+      final rows = await _client
+          .from(_indoorEdgesTable)
+          .update({'real_length_m': meters})
+          .eq('id', id)
+          .select('id');
+      requireAffected(rows, 'Saving the real length of edge $id');
+    } on RepositoryException {
+      rethrow;
+    } catch (e) {
+      throw RepositoryException(
+          'Failed to save the real length: ${_describe(e)}', e);
     }
   }
 }

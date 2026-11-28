@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/floor_scale.dart';
+import '../../../core/utils/pillar_nodes.dart';
 import '../../../core/utils/ui_helpers.dart';
 import '../../../data/repositories/building_repository.dart';
 import '../../../data/repositories/entrance_link_repository.dart';
@@ -55,9 +56,14 @@ const _infoLabels = [
   'parking',
   'emergency',
 ];
-const _allLabels = [..._navLabels, ..._infoLabels];
+/// Pillars are survey reference points for the floor scale: never navigable,
+/// never given edges.
+const _allLabels = [..._navLabels, ..._infoLabels, kPillarLabel];
 
 bool labelIsNavigable(String? label) => _navLabels.contains(label);
+
+/// Pillar markers: a dark cyan no path node uses.
+const _cPillar = Color(0xFF00838F);
 
 /// "Ground Floor", "2nd Floor", "3rd Floor"… from a floor number.
 String _floorName(int f) {
@@ -116,6 +122,8 @@ Color labelColor(String? label) {
       return const Color(0xFF757575);
     case 'emergency':
       return const Color(0xFFFF1744);
+    case kPillarLabel:
+      return _cPillar;
     default:
       return const Color(0xFF9E9E9E);
   }
@@ -360,7 +368,10 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   String? _routeFromLink; // "<id>|<table>"
   String? _routeToLink;
   List<String> _routePath = const [];
-  double _routeDistance = 0; // pixels
+  double _routeMeters = 0;
+
+  /// How many edges of the route have a measured real length.
+  int _routeMeasuredEdges = 0;
   String? _routeArrivingLabel;
 
   @override
@@ -741,8 +752,9 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     var bestD = double.infinity;
     for (final n in _nodes) {
       if (n.x == null || n.y == null) continue;
-      // Text-only info nodes have a bigger tap target than the 10px dots.
-      final hitR = (n.isNavigable ? 22.0 : 55.0) / s;
+      // Text-only info nodes have a bigger tap target than the 10px dots and
+      // pillar squares.
+      final hitR = (n.isNavigable || isPillar(n) ? 22.0 : 55.0) / s;
       final d = (Offset(n.x!, n.y!) - scene).distance;
       if (d < hitR && d < bestD) {
         bestD = d;
@@ -785,6 +797,10 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
 
   Future<void> _onNodeTapped(IndoorNodeModel node) async {
     if (_mode == _Mode.addEdge) {
+      if (isPillar(node)) {
+        context.showError(kPillarEdgeMessage);
+        return;
+      }
       if (_edgeFromId == null) {
         setState(() => _edgeFromId = node.id);
         return;
@@ -836,6 +852,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         facilities: _facilities,
         buildings: _allBuildings,
         floorPlans: _allPlans.values.toList(),
+        suggestedPillarName: nextPillarName(_nodes),
       ),
     );
     if (result == null) return;
@@ -926,12 +943,24 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
 
   // --- edge CRUD ---------------------------------------------------
 
+  /// The calculated length of a pair in meters; null when an end is off this
+  /// floor plan.
+  double? _mapMeters(String fromId, String toId) {
+    final px = _pairPixels(fromId, toId);
+    return px == null ? null : _toMeters(px);
+  }
+
   Future<void> _promptAddEdge(String fromId, String toId) async {
-    final twoWay = await showDialog<bool>(
+    final result = await showDialog<_EdgeDialogResult>(
       context: context,
-      builder: (_) => _EdgeDialog(fromId: fromId, toId: toId),
+      builder: (_) => _EdgeDialog(
+        fromId: fromId,
+        toId: toId,
+        mapMeters: _mapMeters(fromId, toId),
+        scaleCalibrated: _scaleCalibrated,
+      ),
     );
-    if (twoWay == null) {
+    if (result == null) {
       setState(() {
         _edgeFromId = null;
         _edgeToId = null;
@@ -948,7 +977,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         toNode: toId,
         floorPlanId: widget.floorPlanId,
         weight: weight,
-        isTwoWay: twoWay,
+        isTwoWay: result.twoWay,
+        realLengthM: result.realLengthM,
       ));
       setState(() {
         _edges = [..._edges, edge];
@@ -960,6 +990,43 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     } catch (e) {
       if (mounted) {
         context.showError(e, onRetry: () => _promptAddEdge(fromId, toId));
+      }
+    }
+  }
+
+  /// Sets, changes or clears the measured real length of [edge].
+  Future<void> _editEdge(IndoorEdgeModel edge) async {
+    if (edge.id == null) return;
+    final result = await showDialog<_EdgeDialogResult>(
+      context: context,
+      builder: (_) => _EdgeDialog(
+        fromId: edge.fromNode,
+        toId: edge.toNode,
+        mapMeters: _mapMeters(edge.fromNode, edge.toNode),
+        scaleCalibrated: _scaleCalibrated,
+        existing: edge,
+      ),
+    );
+    if (result == null || result.realLengthM == edge.realLengthM) return;
+    await _saveEdgeRealLength(edge, result.realLengthM);
+  }
+
+  Future<void> _saveEdgeRealLength(IndoorEdgeModel edge, double? meters) async {
+    try {
+      await _repo.updateIndoorEdgeRealLength(edge.id!, meters);
+      final saved = edge.withRealLength(meters);
+      setState(() => _edges = [
+            for (final e in _edges) if (e.id == edge.id) saved else e,
+          ]);
+      if (mounted) {
+        context.showSuccess(meters == null
+            ? 'Real length cleared'
+            : 'Real length set to ${meters.toStringAsFixed(1)} m');
+      }
+    } catch (e) {
+      if (mounted) {
+        context.showError(e,
+            onRetry: () => _saveEdgeRealLength(edge, meters));
       }
     }
   }
@@ -1277,26 +1344,30 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     }
   }
 
-  // --- dijkstra (navigable nodes only) -----------------------------
+  // --- dijkstra (navigable nodes only, never pillars) ---------------
 
-  List<String>? _dijkstra(String start, String goal) {
+  /// The shortest path and the edge taken into each node after the first.
+  /// Edges weigh their real length when measured, else their map length.
+  ({List<String> path, List<IndoorEdgeModel> edges})? _dijkstra(
+      String start, String goal) {
     final navIds = {
       for (final n in _nodes)
-        if (n.isNavigable) n.id,
+        if (isRouteNode(n)) n.id,
     };
     if (!navIds.contains(start) || !navIds.contains(goal)) return null;
 
-    final adjacency = <String, List<(String, double)>>{};
-    void add(String a, String b, double w) {
-      (adjacency[a] ??= <(String, double)>[]).add((b, w));
+    final adjacency = <String, List<(String, double, IndoorEdgeModel)>>{};
+    void add(String a, String b, double w, IndoorEdgeModel e) {
+      (adjacency[a] ??= []).add((b, w, e));
     }
 
     for (final e in _edges) {
       if (!navIds.contains(e.fromNode) || !navIds.contains(e.toNode)) continue;
-      final w = _edgePixels(e);
-      add(e.fromNode, e.toNode, w);
-      if (e.isTwoWay) add(e.toNode, e.fromNode, w);
+      final w = edgeLengthMeters(e, _edgePixels(e), _metersPerPixel);
+      add(e.fromNode, e.toNode, w, e);
+      if (e.isTwoWay) add(e.toNode, e.fromNode, w, e);
     }
+    final prevEdge = <String, IndoorEdgeModel>{};
 
     final dist = <String, double>{for (final id in navIds) id: double.infinity};
     final prev = <String, String?>{};
@@ -1314,12 +1385,14 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       final u = current.$2;
       if (!visited.add(u)) continue;
       if (u == goal) break;
-      for (final (v, w) in adjacency[u] ?? const <(String, double)>[]) {
+      for (final (v, w, e)
+          in adjacency[u] ?? const <(String, double, IndoorEdgeModel)>[]) {
         if (visited.contains(v)) continue;
         final nd = current.$1 + w;
         if (nd < (dist[v] ?? double.infinity)) {
           dist[v] = nd;
           prev[v] = u;
+          prevEdge[v] = e;
           queue.add((nd, v));
         }
       }
@@ -1327,40 +1400,51 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
 
     if ((dist[goal] ?? double.infinity) == double.infinity) return null;
     final path = <String>[];
+    final edges = <IndoorEdgeModel>[];
     String? step = goal;
     while (step != null) {
       path.insert(0, step);
+      if (prevEdge[step] case final e?) edges.insert(0, e);
       step = prev[step];
     }
-    return path;
+    return (path: path, edges: edges);
   }
 
   /// Navigable indoor nodes linked to a given room/facility.
   List<IndoorNodeModel> _entranceNodesForLink(String id, String table) {
     return _nodes
         .where((n) =>
-            n.isNavigable &&
+            isRouteNode(n) &&
             n.linkedRoomId == id &&
             (n.linkedTable ?? 'rooms') == table)
         .toList();
   }
 
-  /// Shortest route over every start/goal pair; distance is in pixels.
-  ({List<String> path, double dist})? _bestRoutes(
+  /// Shortest route over every start/goal pair; distance is in meters. A
+  /// measured edge counts its real length; any other hop its straight pixel
+  /// gap at the floor's scale.
+  ({List<String> path, double meters, int measured})? _bestRoutes(
     List<String> starts,
     List<String> goals,
   ) {
-    ({List<String> path, double dist})? best;
+    ({List<String> path, double meters, int measured})? best;
     for (final s in starts) {
       for (final g in goals) {
         if (s == g) continue;
-        final path = _dijkstra(s, g);
-        if (path == null || path.length < 2) continue;
-        var d = 0.0;
+        final route = _dijkstra(s, g);
+        final path = route?.path;
+        if (route == null || path == null || path.length < 2) continue;
+        var m = 0.0;
+        var measured = 0;
         for (var i = 1; i < path.length; i++) {
-          d += _pixelDist(path[i - 1], path[i]);
+          final e = route.edges[i - 1];
+          if (e.realLengthM != null) measured++;
+          m += edgeLengthMeters(
+              e, _pixelDist(path[i - 1], path[i]), _metersPerPixel);
         }
-        if (best == null || d < best.dist) best = (path: path, dist: d);
+        if (best == null || m < best.meters) {
+          best = (path: path, meters: m, measured: measured);
+        }
       }
     }
     return best;
@@ -1416,7 +1500,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     }
     setState(() {
       _routePath = best.path;
-      _routeDistance = best.dist;
+      _routeMeters = best.meters;
+      _routeMeasuredEdges = best.measured;
       _routeArrivingLabel = arriving;
     });
   }
@@ -1424,7 +1509,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   void _clearRoute({bool resetInputs = true}) {
     setState(() {
       _routePath = const [];
-      _routeDistance = 0;
+      _routeMeters = 0;
+      _routeMeasuredEdges = 0;
       _routeArrivingLabel = null;
       if (resetInputs) {
         _routeFromNodeId = null;
@@ -1932,8 +2018,17 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         child: Row(
           children: [
-            // Navigation nodes get a coloured dot; informational nodes don't.
-            if (n.isNavigable) ...[
+            // Navigation nodes get a coloured dot, pillars a square;
+            // informational nodes neither.
+            if (isPillar(n)) ...[
+              Container(
+                key: ValueKey('pillar-row-marker-${n.id}'),
+                width: 11,
+                height: 11,
+                color: color,
+              ),
+              const SizedBox(width: 8),
+            ] else if (n.isNavigable) ...[
               Container(
                 width: 12,
                 height: 12,
@@ -1943,14 +2038,23 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
               const SizedBox(width: 8),
             ],
             Expanded(
-              child: n.isNavigable
+              child: n.isNavigable || isPillar(n)
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(n.id,
+                        Text(
+                            isPillar(n) && (n.name?.isNotEmpty ?? false)
+                                ? n.name!
+                                : n.id,
                             style: const TextStyle(
                                 fontSize: 13, fontWeight: FontWeight.bold),
                             overflow: TextOverflow.ellipsis),
+                        if (isPillar(n))
+                          const Text('Scale reference · no edges needed',
+                              style: TextStyle(
+                                  fontSize: 10,
+                                  color: AppColors.textSecondary),
+                              overflow: TextOverflow.ellipsis),
                         if ((n.label == 'stairs' || n.label == 'elevator') &&
                             (n.stairGroup?.isNotEmpty ?? false))
                           Text('Group: ${n.stairGroup}',
@@ -2196,21 +2300,48 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                   itemBuilder: (context, i) {
                     final e = list[i];
                     final px = _edgePixels(e);
+                    final mapText = '${_scaleCalibrated ? '' : '~'}'
+                        '${_toMeters(px).toStringAsFixed(1)} m · '
+                        '${px.toStringAsFixed(0)} px';
                     return ListTile(
                       dense: true,
+                      onTap: () => _editEdge(e),
                       title: Text('${e.fromNode}  →  ${e.toNode}',
                           style: const TextStyle(fontSize: 12)),
-                      subtitle: Row(
+                      subtitle: Wrap(
+                        spacing: 6,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text(
-                              '${_scaleCalibrated ? '' : '~'}'
-                              '${_toMeters(px).toStringAsFixed(1)} m · '
-                              '${px.toStringAsFixed(0)} px',
-                              style: const TextStyle(
-                                  fontSize: 10,
-                                  color: AppColors.textSecondary)),
-                          if (!e.isTwoWay) ...[
-                            const SizedBox(width: 6),
+                          if (e.realLengthM case final real?) ...[
+                            Text('${real.toStringAsFixed(1)} m',
+                                style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600)),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: AppColors.successGreen
+                                    .withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Text('Measured',
+                                  style: TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.successGreen)),
+                            ),
+                            Text('map $mapText',
+                                style: const TextStyle(
+                                    fontSize: 10,
+                                    color: AppColors.textSecondary)),
+                          ] else
+                            Text(mapText,
+                                style: const TextStyle(
+                                    fontSize: 10,
+                                    color: AppColors.textSecondary)),
+                          if (!e.isTwoWay)
                             Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 6, vertical: 1),
@@ -2225,14 +2356,23 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                                       fontWeight: FontWeight.w600,
                                       color: AppColors.warningAmber)),
                             ),
-                          ],
                         ],
                       ),
-                      trailing: IconButton(
-                        tooltip: 'Delete',
-                        icon: const Icon(Icons.delete_outline,
-                            size: 18, color: AppColors.errorRed),
-                        onPressed: () => _deleteEdge(e),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Edit real length',
+                            icon: const Icon(Icons.straighten, size: 18),
+                            onPressed: () => _editEdge(e),
+                          ),
+                          IconButton(
+                            tooltip: 'Delete',
+                            icon: const Icon(Icons.delete_outline,
+                                size: 18, color: AppColors.errorRed),
+                            onPressed: () => _deleteEdge(e),
+                          ),
+                        ],
                       ),
                     );
                   },
@@ -2243,8 +2383,9 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   }
 
   Widget _routeTab() {
-    final routeMeters = _toMeters(_routeDistance);
+    final routeMeters = _routeMeters;
     final walkSeconds = routeMeters / 1.4;
+    final hops = _routePath.length - 1;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(12),
@@ -2295,12 +2436,14 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   Text(
-                    '${_routeDistance.toStringAsFixed(0)} px × '
-                    '$_metersPerPixel m/px',
+                    _routeMeasuredEdges == 0
+                        ? 'Map lengths at $_metersPerPixel m/px'
+                        : '$_routeMeasuredEdges of $hops edges measured; '
+                            '${_routeMeasuredEdges == hops ? 'no map lengths used' : 'the rest at $_metersPerPixel m/px'}',
                     style: const TextStyle(
                         fontSize: 11, color: AppColors.textSecondary),
                   ),
-                  if (!_scaleCalibrated)
+                  if (!_scaleCalibrated && _routeMeasuredEdges < hops)
                     const Text(
                       'Scale not calibrated — meters and time are '
                       'estimates using 0.05 m/px.',
@@ -2342,7 +2485,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     required String? linkValue,
     required ValueChanged<String?> onLink,
   }) {
-    final navNodes = _nodes.where((n) => n.isNavigable).toList()
+    final navNodes = _nodes.where(isRouteNode).toList()
       ..sort((a, b) => a.id.compareTo(b.id));
     String labelFor(IndoorNodeModel n) =>
         n.name == null || n.name!.isEmpty ? n.id : '${n.id} · ${n.name}';
@@ -2510,7 +2653,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
               ),
               // Navigation nodes → coloured circle dots (unchanged).
               for (final n in _nodes)
-                if (n.isNavigable && n.x != null && n.y != null)
+                if (isRouteNode(n) && n.x != null && n.y != null)
                   Positioned(
                     left: n.x! - 12,
                     top: n.y! - 12,
@@ -2530,7 +2673,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
               // Navigation node id labels — only when zoomed in past 1.5x.
               if (_scale > 1.5)
                 for (final n in _nodes)
-                  if (n.isNavigable && n.x != null && n.y != null)
+                  if (isRouteNode(n) && n.x != null && n.y != null)
                     Positioned(
                       left: n.x!,
                       top: n.y! + 8,
@@ -2562,7 +2705,10 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                     ),
               // Informational nodes → text only, no dot.
               for (final n in _nodes)
-                if (!n.isNavigable && n.x != null && n.y != null)
+                if (!n.isNavigable &&
+                    !isPillar(n) &&
+                    n.x != null &&
+                    n.y != null)
                   Positioned(
                     left: n.x!,
                     top: n.y!,
@@ -2571,6 +2717,48 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                       child: _infoLabel(n, highlightOf(n.id)),
                     ),
                   ),
+              // Pillars → a small square centred on (x, y), with a short tag
+              // ("P3") to its right at any zoom.
+              for (final n in _nodes)
+                if (isPillar(n) && n.x != null && n.y != null) ...[
+                  Positioned(
+                    left: n.x! - 12,
+                    top: n.y! - 12,
+                    width: 24,
+                    height: 24,
+                    child: _PillarMarker(
+                      key: ValueKey('pillar-marker-${n.id}'),
+                      selected: n.id == _selectedNodeId,
+                      highlight: highlightOf(n.id),
+                    ),
+                  ),
+                  Positioned(
+                    left: n.x! + 9,
+                    top: n.y!,
+                    child: FractionalTranslation(
+                      translation: const Offset(0, -0.5),
+                      child: IgnorePointer(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 3, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(3),
+                            border: Border.all(color: _cPillar, width: 1),
+                          ),
+                          child: Text(
+                            pillarMarkerText(n),
+                            style: TextStyle(
+                              fontSize: _dynamicFontSize * (10.0 / 16.0),
+                              fontWeight: FontWeight.w700,
+                              color: _cPillar,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
             ],
           ),
         ),
@@ -2665,6 +2853,33 @@ class _NodeDot extends StatelessWidget {
   }
 }
 
+// --- pillar marker -------------------------------------------------------
+
+/// A pillar: a small square, not a dot, so it never reads as a path node.
+class _PillarMarker extends StatelessWidget {
+  final bool selected;
+  final Color? highlight;
+
+  const _PillarMarker({super.key, required this.selected, this.highlight});
+
+  @override
+  Widget build(BuildContext context) {
+    final ring = highlight ?? (selected ? _cGold : Colors.white);
+    final ringW = highlight != null || selected ? 3.0 : 1.5;
+    return Align(
+      alignment: Alignment.center,
+      child: Container(
+        width: 11,
+        height: 11,
+        decoration: BoxDecoration(
+          color: _cPillar,
+          border: Border.all(color: ring, width: ringW),
+        ),
+      ),
+    );
+  }
+}
+
 // --- edge painter -----------------------------------------------------
 
 class _IndoorEdgePainter extends CustomPainter {
@@ -2712,6 +2927,16 @@ class _IndoorEdgePainter extends CustomPainter {
       }
     }
 
+    // Measured edges get a small "8.0 m" tag at their midpoint.
+    for (final e in edges) {
+      final real = e.realLengthM;
+      if (real == null) continue;
+      final a = p(e.fromNode);
+      final b = p(e.toNode);
+      if (a == null || b == null) continue;
+      _lengthTag(canvas, (a + b) / 2, '${real.toStringAsFixed(1)} m');
+    }
+
     if (routePath.length >= 2) {
       final route = Paint()
         ..color = _cRoute
@@ -2747,6 +2972,26 @@ class _IndoorEdgePainter extends CustomPainter {
           ..style = PaintingStyle.stroke,
       );
     }
+  }
+
+  void _lengthTag(Canvas canvas, Offset center, String text) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+            color: Colors.white),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final rect = Rect.fromCenter(
+        center: center, width: tp.width + 8, height: tp.height + 2);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+      Paint()..color = AppColors.successGreen.withValues(alpha: 0.9),
+    );
+    tp.paint(canvas, rect.topLeft + const Offset(4, 1));
   }
 
   void _dashed(Canvas canvas, Offset a, Offset b, Paint paint) {
@@ -2819,6 +3064,15 @@ class _Legend extends StatelessWidget {
             dotItem(_cMaroon, 'Stairs'),
             dotItem(const Color(0xFF185FA5), 'Elevator'),
             dotItem(const Color(0xFFE91E8C), 'Restroom'),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(width: 9, height: 9, color: _cPillar),
+                const SizedBox(width: 4),
+                const Text('Pillar (scale reference)',
+                    style: TextStyle(fontSize: 9)),
+              ],
+            ),
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2985,16 +3239,25 @@ class _SelectedNodePanelState extends State<_SelectedNodePanel> {
                 ],
               ),
             ),
-          Text(
-            'Is Navigable: ${n.isNavigable ? 'Yes (navigation node)' : 'No (informational)'}',
-            style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: n.isNavigable ? _cGreen : AppColors.infoBlue),
-          ),
+          if (isPillar(n))
+            const Text(
+              'Pillar: scale reference point, not part of routes',
+              style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: _cPillar),
+            )
+          else
+            Text(
+              'Is Navigable: ${n.isNavigable ? 'Yes (navigation node)' : 'No (informational)'}',
+              style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: n.isNavigable ? _cGreen : AppColors.infoBlue),
+            ),
           const Divider(height: 16),
 
-          if (n.isNavigable) ...[
+          if (isRouteNode(n)) ...[
             // Its own Material: the panel's colour would hide the tile's ink.
             Material(
               type: MaterialType.transparency,
@@ -3157,38 +3420,132 @@ class _SelectedNodePanelState extends State<_SelectedNodePanel> {
 
 // --- edge dialog ----------------------------------------------------
 
+/// What the edge dialog pops: the direction and the optional real length.
+typedef _EdgeDialogResult = ({bool twoWay, double? realLengthM});
+
 class _EdgeDialog extends StatefulWidget {
   final String fromId;
   final String toId;
-  const _EdgeDialog({required this.fromId, required this.toId});
+
+  /// The calculated map length, or null when an end is off this floor.
+  final double? mapMeters;
+  final bool scaleCalibrated;
+
+  /// Set when editing: only the real length can be changed then.
+  final IndoorEdgeModel? existing;
+
+  const _EdgeDialog({
+    required this.fromId,
+    required this.toId,
+    this.mapMeters,
+    this.scaleCalibrated = true,
+    this.existing,
+  });
 
   @override
   State<_EdgeDialog> createState() => _EdgeDialogState();
 }
 
 class _EdgeDialogState extends State<_EdgeDialog> {
-  bool _twoWay = true;
+  final _formKey = GlobalKey<FormState>();
+  late bool _twoWay = widget.existing?.isTwoWay ?? true;
+  late final TextEditingController _realLength = TextEditingController(
+      text: _formatLength(widget.existing?.realLengthM));
+
+  static String _formatLength(double? v) {
+    if (v == null) return '';
+    final s = v.toString();
+    return s.endsWith('.0') ? s.substring(0, s.length - 2) : s;
+  }
+
+  @override
+  void dispose() {
+    _realLength.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!_formKey.currentState!.validate()) return;
+    Navigator.pop<_EdgeDialogResult>(context, (
+      twoWay: _twoWay,
+      realLengthM: parseRealLength(_realLength.text),
+    ));
+  }
 
   @override
   Widget build(BuildContext context) {
+    final editing = widget.existing != null;
+    final map = widget.mapMeters;
+    final hint = map == null
+        ? 'No map length: one end is off this floor plan'
+        : 'Map length: ${widget.scaleCalibrated ? '' : '~'}'
+            '${map.toStringAsFixed(1)} m'
+            '${widget.scaleCalibrated ? '' : ' (scale not calibrated)'}';
+    final warning = validateRealLength(_realLength.text) == null
+        ? realLengthWarning(parseRealLength(_realLength.text), map)
+        : null;
     return AlertDialog(
-      title: const Text('New edge'),
+      title: Text(editing ? 'Edit edge' : 'New edge'),
       content: SizedBox(
         width: 320,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _row('From', widget.fromId),
-            const SizedBox(height: 6),
-            _row('To', widget.toId),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Is Two Way'),
-              value: _twoWay,
-              onChanged: (v) => setState(() => _twoWay = v),
-            ),
-          ],
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _row('From', widget.fromId),
+              const SizedBox(height: 6),
+              _row('To', widget.toId),
+              if (editing)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: _row('Way', _twoWay ? 'Two way' : 'One way'),
+                )
+              else
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Is Two Way'),
+                  value: _twoWay,
+                  onChanged: (v) => setState(() => _twoWay = v),
+                ),
+              TextFormField(
+                key: const Key('edge_real_length'),
+                controller: _realLength,
+                autofocus: editing,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Real length (m)',
+                  hintText: 'Optional',
+                  helperText: hint,
+                ),
+                autovalidateMode: AutovalidateMode.onUserInteraction,
+                validator: validateRealLength,
+                onChanged: (_) => setState(() {}),
+                onFieldSubmitted: (_) => _submit(),
+              ),
+              if (warning != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.warning_amber,
+                          size: 16, color: AppColors.warningAmber),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(warning,
+                            key: const Key('edge_real_length_warning'),
+                            style: const TextStyle(
+                                fontSize: 11,
+                                color: AppColors.warningAmber)),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
       actions: [
@@ -3196,8 +3553,8 @@ class _EdgeDialogState extends State<_EdgeDialog> {
             onPressed: () => Navigator.pop(context),
             child: const Text('Cancel')),
         ElevatedButton(
-          onPressed: () => Navigator.pop(context, _twoWay),
-          child: const Text('Add Edge'),
+          onPressed: _submit,
+          child: Text(editing ? 'Save' : 'Add Edge'),
         ),
       ],
     );
@@ -3234,6 +3591,9 @@ class _IndoorNodeDialog extends StatefulWidget {
   final List<BuildingModel> buildings;
   final List<FloorPlanModel> floorPlans;
 
+  /// Filled into an empty name when the label is set to pillar.
+  final String suggestedPillarName;
+
   const _IndoorNodeDialog({
     this.existing,
     this.x,
@@ -3245,6 +3605,7 @@ class _IndoorNodeDialog extends StatefulWidget {
     required this.facilities,
     this.buildings = const [],
     this.floorPlans = const [],
+    this.suggestedPillarName = 'Pillar P1',
   });
 
   @override
@@ -3452,12 +3813,25 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
   void _onLabelChanged(String? v) {
     if (v == null) return;
     setState(() {
+      // A suggested pillar name is dropped again if the label moves away.
+      if (isPillarLabel(_label) &&
+          !isPillarLabel(v) &&
+          _name.text.trim() == widget.suggestedPillarName) {
+        _name.clear();
+      }
       _label = v;
       // Changing the label re-applies the label's default navigability.
       _isNavigable = labelIsNavigable(v);
       if (!_isNavigable) _isEntrance = false;
+      if (isPillarLabel(v)) {
+        _isRoomEntrance = false;
+        _linkSelection = null;
+        if (_name.text.trim().isEmpty) _name.text = widget.suggestedPillarName;
+      }
     });
   }
+
+  bool get _isPillar => isPillarLabel(_label);
 
   @override
   Widget build(BuildContext context) {
@@ -3484,6 +3858,7 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
+                key: const Key('node_label'),
                 initialValue: _label,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Label'),
@@ -3494,6 +3869,24 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
                 onChanged: _onLabelChanged,
               ),
               const SizedBox(height: 8),
+              if (_isPillar)
+                Container(
+                  key: const Key('pillar_note'),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: _cPillar.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: _cPillar),
+                  ),
+                  child: const Text(
+                    'Pillar: a survey reference point for checking the floor '
+                    'scale. It is not part of the walking graph, needs no '
+                    'edges and is never used in routes. Measure it against '
+                    'another node with Add distance.',
+                    style: TextStyle(fontSize: 11, color: _cPillar),
+                  ),
+                )
+              else ...[
               Align(
                 alignment: Alignment.centerLeft,
                 child: Container(
@@ -3524,6 +3917,7 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
                   if (!v) _isEntrance = false;
                 }),
               ),
+              ],
               if (x != null && y != null)
                 Text('x ${x.toStringAsFixed(1)}, y ${y.toStringAsFixed(1)}',
                     style: const TextStyle(
@@ -3652,8 +4046,8 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
                 _crossBuildingSection(),
               ],
 
-              // ---- informational fields ----
-              if (!_isNavigable) ...[
+              // ---- informational fields (not for pillars) ----
+              if (!_isNavigable && !_isPillar) ...[
                 const Divider(height: 20),
 
                 // Link to Room/Facility (optional) — always visible, sits
@@ -3798,6 +4192,10 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
   void _save() {
     final id = _id.text.trim();
     if (id.isEmpty) return;
+    if (_isPillar) {
+      _savePillar(id);
+      return;
+    }
     final nav = _isNavigable;
     final labelIsEntrance = _label == 'entrance';
     final buildingEntrance = nav && labelIsEntrance && _isEntrance;
@@ -3861,6 +4259,30 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
                 _normalizeRef(_crossRef.text).isNotEmpty
             ? _normalizeRef(_crossRef.text)
             : null,
+        unityX: double.tryParse(_unityX.text.trim()),
+        unityY: double.tryParse(_unityY.text.trim()),
+        unityZ: double.tryParse(_unityZ.text.trim()),
+      ),
+    );
+  }
+
+  /// A pillar keeps only its name, position, floor and AR coordinates: it is
+  /// never navigable, an entrance, linked to a room or to another building.
+  void _savePillar(String id) {
+    final name = _name.text.trim();
+    Navigator.pop(
+      context,
+      IndoorNodeModel(
+        id: id,
+        floorPlanId: widget.floorPlanId,
+        buildingId: widget.buildingId,
+        name: name.isEmpty ? widget.suggestedPillarName : name,
+        label: kPillarLabel,
+        x: widget.x ?? widget.existing?.x,
+        y: widget.y ?? widget.existing?.y,
+        isNavigable: false,
+        isEntrance: false,
+        floor: int.tryParse(_floor.text.trim()) ?? 1,
         unityX: double.tryParse(_unityX.text.trim()),
         unityY: double.tryParse(_unityY.text.trim()),
         unityZ: double.tryParse(_unityZ.text.trim()),

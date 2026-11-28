@@ -298,7 +298,15 @@ class FloorDistancePanel extends StatelessWidget {
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (meters == null)
+              if (line.realMeters case final real?) ...[
+                Text('${real.toStringAsFixed(1)} m',
+                    style: const TextStyle(fontSize: 11)),
+                _chip('measured', AppColors.successGreen),
+                if (meters != null)
+                  Text('map ${meters.toStringAsFixed(1)} m',
+                      style: const TextStyle(
+                          fontSize: 11, color: AppColors.textSecondary)),
+              ] else if (meters == null)
                 const Text('No length: one end is off this floor plan',
                     style: TextStyle(
                         fontSize: 11, color: AppColors.textSecondary))

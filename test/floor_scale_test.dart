@@ -708,6 +708,17 @@ void main() {
       expect(find.text('not calibrated yet'), findsOneWidget);
     });
 
+    testWidgets('a measured edge shows its real length and the map one',
+        (tester) async {
+      await pumpPanel(tester, floor: plan(0.032), edges: const [
+        IndoorEdgeModel(id: 'e1', fromNode: 'a', toNode: 'b', realLengthM: 4),
+      ]);
+      expect(find.text('4.0 m'), findsOneWidget);
+      expect(find.text('measured'), findsOneWidget);
+      expect(find.text('map 3.2 m'), findsOneWidget);
+      expect(find.text('calculated'), findsNothing);
+    });
+
     testWidgets('a cross-building edge is listed with no length',
         (tester) async {
       await pumpPanel(tester, edges: const [

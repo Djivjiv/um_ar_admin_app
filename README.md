@@ -85,7 +85,7 @@ in the kiosk app.
 
 | # | From | File | What it does | Notes |
 |---|------|------|--------------|-------|
-| 1 | admin | `facilities_management.sql` | Facility policies and the `facility_details` link | Its open policy is replaced by step 34 |
+| 1 | admin | `facilities_management.sql` | Facility policies and the `facility_details` link | Its open policy is replaced by step 35 |
 | 2 | admin | `floor_plan_pixel_scale.sql` | Adds `meters_per_pixel` | Only on a new database: it resets empty scales to 0.05 |
 | 3 | admin | `floor_plan_scale_uncalibrated.sql` | Lets a floor be "not calibrated" | Check the user and kiosk apps first; its cleanup step is optional |
 | 4 | admin | `outdoor_node_entrances.sql` | Entrance columns on `outdoor_nodes` | |
@@ -93,7 +93,7 @@ in the kiosk app.
 | 6 | admin | `indoor_nodes_stair_group.sql` | Stair and elevator groups | |
 | 7 | admin | `building_label_editing.sql` | Building label position and display name | |
 | 8 | admin | `building_ar_columns.sql` | AR marker columns on `buildings` | |
-| 9 | admin | `outdoor_ar_v2.sql` | AR path network | Drops `outdoor_ar_points`. Its open policy is replaced by step 34 |
+| 9 | admin | `outdoor_ar_v2.sql` | AR path network | Drops `outdoor_ar_points`. Its open policy is replaced by step 35 |
 | 10 | admin | `survey_questions_and_foodcourt_cleanup.sql` | SUS question table | **Also deletes food court rows from `rooms`.** Read it first |
 | 11 | admin | `kiosk_settings.sql` | Creates `kiosk_settings`, including `exit_pin` | Before 13, 21 and 22. Sets no PIN |
 | 12 | kiosk | `kiosk_sessions_tracking.sql` | Creates `kiosk_sessions`, its tracking columns and policies | Before 13, 14 and 15 |
@@ -118,7 +118,8 @@ in the kiosk app.
 | 31 | user | `visitor_sessions.sql` | Server-timed visitor sessions and `is_visitor` | After 19 and 30. "Continue as Visitor" fails until this has run |
 | 32 | user | `sus_once_per_person.sql` | Server check and unique rule for one SUS per person | After 30. Run **one section at a time**: section 2 fails if duplicates exist, and the file shows how to look for them |
 | 33 | admin | `floor_plan_distances.sql` | Distance measurements behind the floor plan editor's Add distance and Check distance | After 19: its policy needs `is_admin()`. Admins only. The editor's other tools work without it |
-| 34 | admin | `admin_lockdown.sql` | Admin-only writes on facilities and the AR network; admin-only reads of kiosk answers, events and settings | **Run last**, after saving the output of its section A queries. Re-run it after re-running 1, 9, 13, 14, 15 or 21. Its step B and section C are commented out: read them first |
+| 34 | admin | `indoor_edge_real_length.sql` | Adds optional `real_length_m` (measured metres) to `indoor_edges` | The editor works without it, but saving a real length fails until it has run |
+| 35 | admin | `admin_lockdown.sql` | Admin-only writes on facilities and the AR network; admin-only reads of kiosk answers, events and settings | **Run last**, after saving the output of its section A queries. Re-run it after re-running 1, 9, 13, 14, 15 or 21. Its step B and section C are commented out: read them first |
 
 `admin_lockdown.sql` still lets the public read `kiosk_settings`, `exit_pin`
 included, because the kiosk app reads that table directly. Its step B hides
