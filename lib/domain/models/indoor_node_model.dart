@@ -46,6 +46,15 @@ class IndoorNodeModel {
   /// by an edge. Only meaningful for `entrance` labels.
   final String? crossBuildingRef;
 
+  /// The stairs node on the next floor this one leads to. Set on both nodes
+  /// (each points at the other); written only by
+  /// `FloorPlanRepository.linkStairs` / `unlinkStairs`, never by a node save.
+  final String? stairLinkNodeId;
+
+  /// 'up' or 'down' for a stairs node: which way these stairs go from this
+  /// floor. An 'up' node links to a 'down' node on the floor above.
+  final String? stairDirection;
+
   /// AR-space coordinates for this node, calibrated per floor in Unity.
   final double? unityX;
   final double? unityY;
@@ -79,6 +88,8 @@ class IndoorNodeModel {
     this.contact,
     this.stairGroup,
     this.crossBuildingRef,
+    this.stairLinkNodeId,
+    this.stairDirection,
     this.unityX,
     this.unityY,
     this.unityZ,
@@ -112,6 +123,8 @@ class IndoorNodeModel {
       contact: json['contact']?.toString(),
       stairGroup: json['stair_group']?.toString(),
       crossBuildingRef: json['cross_building_ref']?.toString(),
+      stairLinkNodeId: json['stair_link_node_id']?.toString(),
+      stairDirection: json['stair_direction']?.toString(),
       unityX: parseDouble(json['unity_x']),
       unityY: parseDouble(json['unity_y']),
       unityZ: parseDouble(json['unity_z']),
@@ -147,6 +160,10 @@ class IndoorNodeModel {
       'contact': nn(contact),
       'stair_group': nn(stairGroup),
       'cross_building_ref': nn(crossBuildingRef),
+      // Left out when unset, so saving a node still works before
+      // db/indoor_node_stair_link.sql has run. The link itself is never in
+      // a node save: linkStairs writes it to both nodes.
+      if (nn(stairDirection) != null) 'stair_direction': stairDirection,
       'unity_x': unityX,
       'unity_y': unityY,
       'unity_z': unityZ,
@@ -176,6 +193,8 @@ class IndoorNodeModel {
     String? contact,
     String? stairGroup,
     String? crossBuildingRef,
+    String? stairLinkNodeId,
+    String? stairDirection,
     double? unityX,
     double? unityY,
     double? unityZ,
@@ -206,6 +225,8 @@ class IndoorNodeModel {
       contact: contact ?? this.contact,
       stairGroup: stairGroup ?? this.stairGroup,
       crossBuildingRef: crossBuildingRef ?? this.crossBuildingRef,
+      stairLinkNodeId: stairLinkNodeId ?? this.stairLinkNodeId,
+      stairDirection: stairDirection ?? this.stairDirection,
       unityX: unityX ?? this.unityX,
       unityY: unityY ?? this.unityY,
       unityZ: unityZ ?? this.unityZ,

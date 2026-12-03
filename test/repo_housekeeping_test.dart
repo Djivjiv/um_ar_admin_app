@@ -91,6 +91,8 @@ void main() {
       before('announcements.sql', 'kiosk_announcements_read.sql');
       before('announcements.sql', 'buildings_has_indoor_map.sql');
       before('buildings_has_indoor_map.sql', 'buildings_lat_lng_optional.sql');
+      before('indoor_nodes_stair_group.sql', 'indoor_node_stair_link.sql');
+      before('indoor_node_stair_link.sql', 'admin_lockdown.sql');
     });
 
     test('entrance_links.sql keeps the index off, with a duplicate check', () {

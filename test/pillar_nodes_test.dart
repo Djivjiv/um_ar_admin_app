@@ -81,7 +81,8 @@ void main() {
       db = FakePostgrest()..install();
       db.generatedIds.add('floor_plan_distances');
       db.tables['building_floors'] = [
-        {'id': 1, 'image_url': 'plan.png', 'meters_per_pixel': 0.05},
+        {'id': 1, 'image_url': 'plan.png', 'meters_per_pixel': 0.05,
+          'floor_number': 2},
       ];
       db.tables['indoor_nodes'] = [
         {'id': 'a', 'floor_plan_id': 1, 'x': 100.0, 'y': 100.0, 'name': 'A',
@@ -179,6 +180,9 @@ void main() {
       expect(saved['is_entrance'], false);
       expect(saved['x'], 700);
       expect(saved['y'], 600);
+      expect(saved['floor'], 2, reason: 'the floor plan is floor 2');
+      expect(db.requestCount('GET building_floors'), 1,
+          reason: 'the editor passes the floor it loaded; no extra lookup');
       expect(db.tables['indoor_edges'], hasLength(2), reason: 'no edge added');
       expect(find.byKey(ValueKey('pillar-marker-${saved['id']}')),
           findsOneWidget);

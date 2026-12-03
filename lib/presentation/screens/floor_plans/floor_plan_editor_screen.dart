@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/floor_scale.dart';
 import '../../../core/utils/pillar_nodes.dart';
+import '../../../core/utils/stair_links.dart';
 import '../../../core/utils/ui_helpers.dart';
 import '../../../data/repositories/building_repository.dart';
 import '../../../data/repositories/entrance_link_repository.dart';
@@ -307,6 +308,9 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   /// Every stair/elevator node in the building that has a stair_group set.
   List<IndoorNodeModel> _stairGroupNodes = [];
 
+  /// Every stairs node in the building, for the node dialog's "Connects to".
+  List<IndoorNodeModel> _buildingStairs = [];
+
   /// All buildings and floor plans — for the cross-building dropdowns and
   /// "Connected to GET Building Floor 1" captions.
   List<BuildingModel> _allBuildings = [];
@@ -416,6 +420,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       List<RoomModel> rooms = [];
       List<FacilityModel> facilities = [];
       List<IndoorNodeModel> stairGroupNodes = [];
+      List<IndoorNodeModel> buildingStairs = [];
       List<BuildingModel> allBuildings = [];
       List<IndoorNodeModel> crossNodes = [];
       // Secondary data: the editor still opens without it, but the admin
@@ -471,6 +476,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
           stairGroupNodes = all
               .where((n) => (n.stairGroup?.isNotEmpty ?? false))
               .toList();
+          buildingStairs = all.where(isStairsNode).toList();
         });
       }
 
@@ -485,6 +491,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         _rooms = rooms;
         _facilities = facilities;
         _stairGroupNodes = stairGroupNodes;
+        _buildingStairs = buildingStairs;
         _buildingPlans
           ..clear()
           ..addAll(buildingPlans);
@@ -538,6 +545,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         _stairGroupNodes = all
             .where((n) => (n.stairGroup?.isNotEmpty ?? false))
             .toList();
+        _buildingStairs = all.where(isStairsNode).toList();
         _loadFailures = [..._loadFailures.where((f) => f != what)];
       });
     } catch (e) {
@@ -846,6 +854,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         x: x ?? existing?.x,
         y: y ?? existing?.y,
         floorPlanId: widget.floorPlanId,
+        floorNumber: _plan?.floorNumber,
         buildingId: _plan?.buildingId,
         outdoorEntrances: _outdoorEntrances,
         rooms: _rooms,
@@ -853,6 +862,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         buildings: _allBuildings,
         floorPlans: _allPlans.values.toList(),
         suggestedPillarName: nextPillarName(_nodes),
+        buildingPlans: _buildingPlans.values.toList(),
+        buildingStairs: _buildingStairs,
       ),
     );
     if (result == null) return;
@@ -863,7 +874,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       await _entranceRepo.checkIndoorSide(toSave);
       final IndoorNodeModel saved;
       if (existing == null) {
-        saved = await _repo.createIndoorNode(toSave);
+        saved = await _repo.createIndoorNode(toSave,
+            floorNumber: _plan?.floorNumber);
         setState(() {
           _nodes = [..._nodes, saved];
           _mode = _Mode.none;
@@ -871,7 +883,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         });
         if (mounted) context.showSuccess('Node "${saved.id}" added');
       } else {
-        saved = await _repo.updateIndoorNode(toSave);
+        saved = await _repo.updateIndoorNode(toSave,
+            floorNumber: _plan?.floorNumber);
         setState(() {
           _nodes = [
             for (final n in _nodes) if (n.id == saved.id) saved else n,
@@ -881,6 +894,10 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       }
       await _syncOutdoorLink(saved, previous: existing);
       await _syncCrossBuildingLink(saved, previous: existing);
+      await _syncStairLink(saved,
+          wanted: toSave.stairLinkNodeId,
+          wantedDirection: toSave.stairDirection,
+          previous: existing);
       await _refresh();
     } catch (e) {
       if (mounted) {
@@ -889,6 +906,40 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       }
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  /// Writes the dialog's stairs link to both nodes ([wanted] is the partner
+  /// picked in "Connects to", or null for none). The node itself is already
+  /// saved; a refused link is shown with the reason and leaves it unlinked.
+  Future<void> _syncStairLink(
+    IndoorNodeModel saved, {
+    required String? wanted,
+    required String? wantedDirection,
+    IndoorNodeModel? previous,
+  }) async {
+    final had = previous?.stairLinkNodeId?.trim() ?? '';
+    try {
+      if (!isStairsNode(saved) || wantedDirection == null) {
+        // No longer stairs, or the direction was cleared.
+        if (had.isNotEmpty || previous?.stairDirection != null) {
+          await _repo.unlinkStairs(saved.id, clearDirection: true);
+        }
+      } else if (wanted == null) {
+        if (had.isNotEmpty) await _repo.unlinkStairs(saved.id);
+      } else if (wanted != had ||
+          wantedDirection != previous?.stairDirection) {
+        await _repo.linkStairs(saved.id, wanted);
+        if (mounted) context.showSuccess('Stairs linked to "$wanted"');
+      }
+    } catch (e) {
+      if (mounted) {
+        context.showError(e,
+            onRetry: () => _syncStairLink(saved,
+                wanted: wanted,
+                wantedDirection: wantedDirection,
+                previous: previous));
+      }
     }
   }
 
@@ -1987,7 +2038,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         linkedTable: linkedRoomId == null ? null : (linkedTable ?? 'rooms'),
         entranceLabel: entranceLabel.trim().isEmpty ? null : entranceLabel.trim(),
       );
-      final saved = await _repo.updateIndoorNode(updated);
+      final saved = await _repo.updateIndoorNode(updated,
+          floorNumber: _plan?.floorNumber);
       setState(() {
         _nodes = [
           for (final n in _nodes) if (n.id == saved.id) saved else n,
@@ -3582,6 +3634,9 @@ class _IndoorNodeDialog extends StatefulWidget {
   final double? x;
   final double? y;
   final int floorPlanId;
+
+  /// `floor_number` of [floorPlanId]; the node's floor is always this.
+  final int? floorNumber;
   final int? buildingId;
   final List<OutdoorNodeModel> outdoorEntrances;
   final List<RoomModel> rooms;
@@ -3594,11 +3649,18 @@ class _IndoorNodeDialog extends StatefulWidget {
   /// Filled into an empty name when the label is set to pillar.
   final String suggestedPillarName;
 
+  /// This building's floor plans and stairs nodes, for "Connects to".
+  final List<FloorPlanModel> buildingPlans;
+  final List<IndoorNodeModel> buildingStairs;
+
   const _IndoorNodeDialog({
+    this.buildingPlans = const [],
+    this.buildingStairs = const [],
     this.existing,
     this.x,
     this.y,
     required this.floorPlanId,
+    this.floorNumber,
     required this.buildingId,
     required this.outdoorEntrances,
     required this.rooms,
@@ -3633,6 +3695,10 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
   late bool _isEntrance;
   late bool _isRoomEntrance;
   String? _outdoorEntranceId;
+
+  /// Stairs only: 'up' / 'down', and the linked node on the next floor.
+  String? _stairDirection;
+  String? _stairLinkId;
 
   /// Combined dropdown value: `<id>|rooms` or `<id>|facilities`.
   String? _linkSelection;
@@ -3674,7 +3740,9 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
     _roomName = TextEditingController(text: e?.roomName ?? '');
     _roomNumber = TextEditingController(text: e?.roomNumber ?? '');
     _description = TextEditingController(text: e?.nodeDescription ?? '');
-    _floor = TextEditingController(text: (e?.floor ?? 1).toString());
+    // Shown read-only: the floor is the floor plan's, set again on save.
+    _floor = TextEditingController(
+        text: widget.floorNumber?.toString() ?? e?.floor.toString() ?? '');
     _hours = TextEditingController(text: e?.operatingHours ?? '');
     _contact = TextEditingController(text: e?.contact ?? '');
     _stairGroup = TextEditingController(text: e?.stairGroup ?? '');
@@ -3687,6 +3755,11 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
     _isRoomEntrance =
         e?.linkedRoomId != null && e!.linkedRoomId!.isNotEmpty;
     _outdoorEntranceId = e?.outdoorNodeId;
+    _stairDirection = oppositeStairDirection(e?.stairDirection) == null
+        ? null
+        : e!.stairDirection;
+    final link = e?.stairLinkNodeId?.trim() ?? '';
+    _stairLinkId = link.isEmpty ? null : link;
     _linkSelection = linkValue(e?.linkedRoomId, e?.linkedTable ?? 'rooms');
     _crossRef = TextEditingController(text: e?.crossBuildingRef ?? '');
     _crossLink = (e?.crossBuildingRef?.trim() ?? '').isNotEmpty;
@@ -3737,7 +3810,7 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
       context.showInfo('Pick the connected building first');
       return;
     }
-    final floor = here?.floorNumber ?? int.tryParse(_floor.text.trim()) ?? 1;
+    final floor = here?.floorNumber ?? widget.floorNumber ?? '?';
     setState(() {
       _crossRef.text = '${_buildingCode(_buildingById(widget.buildingId))}_'
           '${_buildingCode(other)}_LINK_F$floor';
@@ -3832,6 +3905,121 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
   }
 
   bool get _isPillar => isPillarLabel(_label);
+
+  bool get _isStairs => _label == kStairsLabel;
+
+  String get _nodeId => widget.existing?.id ?? _id.text.trim();
+
+  IndoorNodeModel? _stairNodeById(String? id) {
+    for (final n in widget.buildingStairs) {
+      if (n.id == id) return n;
+    }
+    return null;
+  }
+
+  int? _floorOfPlan(int? planId) {
+    for (final p in [...widget.buildingPlans, ...widget.floorPlans]) {
+      if (p.id == planId) return p.floorNumber;
+    }
+    return null;
+  }
+
+  /// Nodes "Connects to" lists for the chosen direction.
+  List<IndoorNodeModel> get _stairCandidates => stairLinkCandidates(
+        nodeId: _nodeId,
+        direction: _stairDirection,
+        floorNumber: widget.floorNumber,
+        buildingPlans: widget.buildingPlans,
+        buildingNodes: widget.buildingStairs,
+      );
+
+  /// Direction (Up / Down) and "Connects to", for stairs nodes.
+  Widget _stairLinkSection() {
+    final candidates = _stairCandidates;
+    final target = adjacentStairFloor(
+        widget.buildingPlans, widget.floorNumber, _stairDirection);
+    // The current link stays in the list even if it no longer qualifies,
+    // so opening the dialog never drops it silently; Save then says why.
+    final current = _stairLinkId;
+    final extra = current != null && !candidates.any((n) => n.id == current)
+        ? (_stairNodeById(current) ?? IndoorNodeModel(id: current))
+        : null;
+    final String? hint;
+    if (_stairDirection == null) {
+      hint = 'Pick a direction to see the stairs it can connect to.';
+    } else if (target == null) {
+      hint = 'No floor ${_stairDirection == kStairUp ? 'above' : 'below'} '
+          'this one in this building, so nothing to connect to.';
+    } else if (candidates.isEmpty) {
+      hint = 'No free stairs node going '
+          '${_stairDirection == kStairUp ? 'Down' : 'Up'} on Floor '
+          '${target.floorNumber}.';
+    } else {
+      hint = null;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 10),
+        DropdownButtonFormField<String?>(
+          key: const Key('stair_direction'),
+          initialValue: _stairDirection,
+          decoration: const InputDecoration(labelText: 'Direction'),
+          items: const [
+            DropdownMenuItem(value: null, child: Text('Not set')),
+            DropdownMenuItem(value: kStairUp, child: Text('Up')),
+            DropdownMenuItem(value: kStairDown, child: Text('Down')),
+          ],
+          onChanged: (v) => setState(() {
+            if (v != _stairDirection) _stairLinkId = null;
+            _stairDirection = v;
+          }),
+        ),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<String?>(
+          // Rebuilt when the direction changes, so the value resets.
+          key: ValueKey('stair_link_$_stairDirection'),
+          initialValue: _stairLinkId,
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: 'Connects to',
+            helperText: hint,
+            helperMaxLines: 2,
+          ),
+          items: [
+            const DropdownMenuItem(value: null, child: Text('None')),
+            for (final n in [...candidates, ?extra])
+              DropdownMenuItem(
+                value: n.id,
+                child: Text(stairNodeCaption(n),
+                    overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: _stairDirection == null
+              ? null
+              : (v) => setState(() => _stairLinkId = v),
+        ),
+      ],
+    );
+  }
+
+  /// Why the chosen stairs link can't be saved, or null.
+  String? _stairLinkProblem(IndoorNodeModel draft) {
+    final id = _stairLinkId;
+    if (!_isStairs || id == null) return null;
+    final partner = _stairNodeById(id);
+    if (partner == null) {
+      return 'Stairs node $id was not found in this building. Pick another '
+          'node, or None.';
+    }
+    final problem = stairLinkProblem(
+      node: draft,
+      nodeFloor: widget.floorNumber,
+      partner: partner,
+      partnerFloor: _floorOfPlan(partner.floorPlanId),
+    );
+    return problem ?? sharedStairGroup(draft, partner).problem;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -3970,6 +4158,7 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
                     ],
                   ),
                 ),
+                if (_isStairs) _stairLinkSection(),
               ],
 
               // ---- entrance fields (navigation + label == entrance) ----
@@ -4104,8 +4293,12 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: _floor,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Floor'),
+                  readOnly: true,
+                  enabled: false,
+                  decoration: const InputDecoration(
+                    labelText: 'Floor',
+                    helperText: 'Set by this floor plan',
+                  ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -4216,9 +4409,7 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
         linkExists(_linkSelection, _rooms, _facilities);
     final link =
         (!nav || roomEntrance) && linkKnown ? parseLink(_linkSelection) : null;
-    Navigator.pop(
-      context,
-      IndoorNodeModel(
+    final node = IndoorNodeModel(
         id: id,
         floorPlanId: widget.floorPlanId,
         buildingId: widget.buildingId,
@@ -4241,7 +4432,7 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
         nodeDescription: !nav && _description.text.trim().isNotEmpty
             ? _description.text.trim()
             : null,
-        floor: int.tryParse(_floor.text.trim()) ?? 1,
+        floor: widget.floorNumber ?? widget.existing?.floor ?? 0,
         linkedRoomId: link?.$1,
         linkedTable: link?.$2,
         operatingHours: !nav && _hours.text.trim().isNotEmpty
@@ -4259,11 +4450,21 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
                 _normalizeRef(_crossRef.text).isNotEmpty
             ? _normalizeRef(_crossRef.text)
             : null,
+        // Stairs link: the editor writes it to both nodes after the save.
+        // The current link is passed so the check below sees it.
+        stairDirection: _isStairs ? _stairDirection : null,
+        stairLinkNodeId:
+            _isStairs && _stairDirection != null ? _stairLinkId : null,
         unityX: double.tryParse(_unityX.text.trim()),
         unityY: double.tryParse(_unityY.text.trim()),
         unityZ: double.tryParse(_unityZ.text.trim()),
-      ),
     );
+    final problem = _stairLinkProblem(node);
+    if (problem != null) {
+      context.showError(problem);
+      return;
+    }
+    Navigator.pop(context, node);
   }
 
   /// A pillar keeps only its name, position, floor and AR coordinates: it is
@@ -4282,7 +4483,7 @@ class _IndoorNodeDialogState extends State<_IndoorNodeDialog> {
         y: widget.y ?? widget.existing?.y,
         isNavigable: false,
         isEntrance: false,
-        floor: int.tryParse(_floor.text.trim()) ?? 1,
+        floor: widget.floorNumber ?? widget.existing?.floor ?? 0,
         unityX: double.tryParse(_unityX.text.trim()),
         unityY: double.tryParse(_unityY.text.trim()),
         unityZ: double.tryParse(_unityZ.text.trim()),

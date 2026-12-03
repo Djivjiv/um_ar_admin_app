@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/config/supabase_config.dart';
 import '../../core/utils/floor_scale.dart';
 import '../../core/utils/pillar_nodes.dart';
+import '../../core/utils/stair_links.dart';
 import '../../domain/models/floor_plan_model.dart';
 import '../../domain/models/indoor_edge_model.dart';
 import '../../domain/models/indoor_node_model.dart';
@@ -18,6 +19,17 @@ typedef _EntranceLinks = (
   String column,
   List<Map<String, dynamic>> rows,
 );
+
+/// One write to an `indoor_nodes` row, and the values that undo it.
+typedef _StairWrite = ({
+  String id,
+  Map<String, dynamic> values,
+  Map<String, dynamic> undo,
+});
+
+_StairWrite _stairWrite(
+        String id, Map<String, dynamic> values, Map<String, dynamic> undo) =>
+    (id: id, values: values, undo: undo);
 
 class FloorPlanRepository {
   final _client = SupabaseConfig.client;
@@ -34,6 +46,12 @@ class FloorPlanRepository {
         e.message.contains('column')) {
       return 'The indoor_edges.real_length_m column is missing. '
           'Run db/indoor_edge_real_length.sql in the Supabase SQL editor.';
+    }
+    if (e is PostgrestException &&
+        (e.message.contains('stair_link_node_id') ||
+            e.message.contains('stair_direction'))) {
+      return 'The indoor_nodes stairs link columns are missing. '
+          'Run db/indoor_node_stair_link.sql in the Supabase SQL editor.';
     }
     if (e is PostgrestException && e.message.contains('meters_per_pixel')) {
       return 'The building_floors.meters_per_pixel column is missing. '
@@ -475,30 +493,73 @@ class FloorPlanRepository {
     }
   }
 
-  Future<IndoorNodeModel> createIndoorNode(IndoorNodeModel node) async {
+  /// [node] with `floor` set to the `floor_number` of its floor plan, so a
+  /// node can never be saved on a different floor than the plan it sits on.
+  /// [floorNumber] is the plan's floor number when the caller already has it;
+  /// otherwise it is read from `building_floors`. Whatever floor [node]
+  /// carried (e.g. the model's default of 1) is ignored.
+  Future<IndoorNodeModel> _onPlanFloor(
+      IndoorNodeModel node, int? floorNumber) async {
+    final planId = node.floorPlanId;
+    if (planId == null) {
+      throw RepositoryException(
+          'Node "${node.id}" has no floor plan, so its floor is unknown.');
+    }
+    var floor = floorNumber;
+    if (floor == null) {
+      final rows = await _client
+          .from(_table)
+          .select('floor_number')
+          .eq('id', planId)
+          .limit(1);
+      if (rows.isNotEmpty) {
+        floor = FloorPlanModel.fromJson(rows.first).floorNumber;
+      }
+    }
+    if (floor == null) {
+      throw RepositoryException(
+          'Floor plan $planId was not found or has no floor number, so '
+          'node "${node.id}" was not saved.');
+    }
+    return node.copyWith(floor: floor);
+  }
+
+  /// Inserts [node] with `floor` taken from its floor plan (see
+  /// [_onPlanFloor]); pass [floorNumber] when the plan is already loaded.
+  Future<IndoorNodeModel> createIndoorNode(IndoorNodeModel node,
+      {int? floorNumber}) async {
     try {
+      final onFloor = await _onPlanFloor(node, floorNumber);
       final row = await _client
           .from(_indoorNodesTable)
-          .insert(node.toJson()..remove('created_at'))
+          .insert(onFloor.toJson()..remove('created_at'))
           .select()
           .single();
       return IndoorNodeModel.fromJson(row);
+    } on RepositoryException {
+      rethrow;
     } catch (e) {
       throw RepositoryException('Failed to add node: ${_describe(e)}', e);
     }
   }
 
-  Future<IndoorNodeModel> updateIndoorNode(IndoorNodeModel node) async {
+  /// Updates [node] with `floor` taken from its floor plan (see
+  /// [_onPlanFloor]), which also corrects a node saved on the wrong floor.
+  Future<IndoorNodeModel> updateIndoorNode(IndoorNodeModel node,
+      {int? floorNumber}) async {
     try {
+      final onFloor = await _onPlanFloor(node, floorNumber);
       final row = await _client
           .from(_indoorNodesTable)
-          .update(node.toJson()
+          .update(onFloor.toJson()
             ..remove('id')
             ..remove('created_at'))
           .eq('id', node.id)
           .select()
           .single();
       return IndoorNodeModel.fromJson(row);
+    } on RepositoryException {
+      rethrow;
     } catch (e) {
       throw RepositoryException('Failed to update node: ${_describe(e)}', e);
     }
@@ -558,6 +619,173 @@ class FloorPlanRepository {
                   '$reason'
               : 'The move failed ($reason), and these could not be put back: '
                   '${notRestored.join(', ')}. Reload and check them.',
+          e);
+    }
+  }
+
+  // ---- Stairs links -------------------------------------------------------
+
+  /// Links stairs node [nodeId] to [partnerId] on the next floor: each gets
+  /// the other's id in `stair_link_node_id`, and both get the same
+  /// `stair_group` (see [sharedStairGroup]). Checked against the rows as
+  /// they are now, with floors from the floor plans, not `indoor_nodes.floor`.
+  /// A partner [nodeId] was linked to before is unlinked. If a write fails,
+  /// the ones before it are put back.
+  Future<void> linkStairs(String nodeId, String partnerId) async {
+    try {
+      final rows = await _client
+          .from(_indoorNodesTable)
+          .select()
+          .inFilter('id', [nodeId, partnerId]);
+      IndoorNodeModel? find(String id) {
+        for (final r in rows) {
+          if (r['id'].toString() == id) return IndoorNodeModel.fromJson(r);
+        }
+        return null;
+      }
+
+      final node = find(nodeId);
+      final partner = find(partnerId);
+      if (node == null || partner == null) {
+        throw RepositoryException(
+            'Stairs node ${node == null ? nodeId : partnerId} was not found. '
+            'It may have been deleted: reload the floor plan.');
+      }
+      final floors = await _floorNumbers(
+          [node.floorPlanId, partner.floorPlanId].whereType<int>());
+      final problem = stairLinkProblem(
+        node: node,
+        nodeFloor: floors[node.floorPlanId],
+        partner: partner,
+        partnerFloor: floors[partner.floorPlanId],
+      );
+      if (problem != null) throw RepositoryException(problem);
+      final (:group, problem: groupProblem) = sharedStairGroup(node, partner);
+      if (groupProblem != null) throw RepositoryException(groupProblem);
+
+      final writes = <_StairWrite>[];
+      final old = node.stairLinkNodeId?.trim() ?? '';
+      if (old.isNotEmpty && old != partnerId) {
+        writes.addAll(await _backLinkRemoval(old, nodeId));
+      }
+      writes
+        ..add(_stairWrite(
+          nodeId,
+          {'stair_link_node_id': partnerId, 'stair_group': group},
+          {'stair_link_node_id': node.stairLinkNodeId,
+            'stair_group': node.stairGroup},
+        ))
+        ..add(_stairWrite(
+          partnerId,
+          {'stair_link_node_id': nodeId, 'stair_group': group},
+          {'stair_link_node_id': partner.stairLinkNodeId,
+            'stair_group': partner.stairGroup},
+        ));
+      await _applyStairWrites(writes, 'Linking the stairs');
+    } on RepositoryException {
+      rethrow;
+    } catch (e) {
+      throw RepositoryException(
+          'Failed to link the stairs: ${_describe(e)}', e);
+    }
+  }
+
+  /// Removes the stairs link of [nodeId] from both nodes. Each node keeps
+  /// its `stair_group`: other floors may share it. With [clearDirection],
+  /// also clears the node's `stair_direction` (it is no longer stairs).
+  Future<void> unlinkStairs(String nodeId, {bool clearDirection = false}) async {
+    try {
+      final rows = await _client
+          .from(_indoorNodesTable)
+          .select()
+          .eq('id', nodeId)
+          .limit(1);
+      if (rows.isEmpty) return;
+      final node = IndoorNodeModel.fromJson(rows.first);
+      final link = node.stairLinkNodeId?.trim() ?? '';
+      final hasDirection = node.stairDirection != null;
+      if (link.isEmpty && !(clearDirection && hasDirection)) return;
+      await _applyStairWrites([
+        if (link.isNotEmpty) ...await _backLinkRemoval(link, nodeId),
+        _stairWrite(
+          nodeId,
+          {
+            'stair_link_node_id': null,
+            if (clearDirection) 'stair_direction': null,
+          },
+          {
+            'stair_link_node_id': node.stairLinkNodeId,
+            if (clearDirection) 'stair_direction': node.stairDirection,
+          },
+        ),
+      ], 'Unlinking the stairs');
+    } on RepositoryException {
+      rethrow;
+    } catch (e) {
+      throw RepositoryException(
+          'Failed to unlink the stairs: ${_describe(e)}', e);
+    }
+  }
+
+  /// The write clearing [otherId]'s link, if it still points at [nodeId].
+  Future<List<_StairWrite>> _backLinkRemoval(
+      String otherId, String nodeId) async {
+    final rows = await _client
+        .from(_indoorNodesTable)
+        .select('id, stair_link_node_id')
+        .eq('id', otherId)
+        .limit(1);
+    if (rows.isEmpty || rows.first['stair_link_node_id']?.toString() != nodeId) {
+      return const [];
+    }
+    return [
+      _stairWrite(otherId, {'stair_link_node_id': null},
+          {'stair_link_node_id': nodeId}),
+    ];
+  }
+
+  /// `floor_number` by floor plan id, for [planIds].
+  Future<Map<int?, int?>> _floorNumbers(Iterable<int> planIds) async {
+    final ids = planIds.toSet().toList();
+    if (ids.isEmpty) return const {};
+    final rows = await _client
+        .from(_table)
+        .select('id, floor_number')
+        .inFilter('id', ids);
+    return {
+      for (final p in rows.map(FloorPlanModel.fromJson)) p.id: p.floorNumber,
+    };
+  }
+
+  /// Runs [writes] in order. If one fails, the ones before it are put back.
+  Future<void> _applyStairWrites(List<_StairWrite> writes, String what) async {
+    final done = <_StairWrite>[];
+    try {
+      for (final w in writes) {
+        final rows = await _client
+            .from(_indoorNodesTable)
+            .update(w.values)
+            .eq('id', w.id)
+            .select('id');
+        requireAffected(rows, '$what (node ${w.id})');
+        done.add(w);
+      }
+    } catch (e) {
+      final notRestored = <String>[];
+      for (final w in done.reversed) {
+        try {
+          await _client.from(_indoorNodesTable).update(w.undo).eq('id', w.id);
+        } catch (_) {
+          notRestored.add(w.id);
+        }
+      }
+      final reason = e is RepositoryException ? e.message : _describe(e);
+      throw RepositoryException(
+          notRestored.isEmpty
+              ? 'Nothing was changed, and any saved changes were put back: '
+                  '$reason'
+              : '$what failed ($reason), and these nodes could not be put '
+                  'back: ${notRestored.join(', ')}. Reload and check them.',
           e);
     }
   }
