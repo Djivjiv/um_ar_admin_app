@@ -6,16 +6,27 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/no_rooms_buildings.dart';
+import '../../../core/utils/map_health.dart';
 import '../../../core/utils/ui_helpers.dart';
 import '../../../data/repositories/building_repository.dart';
+import '../../../data/repositories/facility_repository.dart';
 import '../../../data/repositories/floor_plan_repository.dart';
+import '../../../data/repositories/node_repository.dart';
 import '../../../data/repositories/paged_query.dart';
+import '../../../data/repositories/room_repository.dart';
 import '../../../domain/models/building_model.dart';
+import '../../../domain/models/facility_model.dart';
 import '../../../domain/models/floor_plan_model.dart';
+import '../../../domain/models/indoor_edge_model.dart';
+import '../../../domain/models/indoor_node_model.dart';
+import '../../../domain/models/outdoor_edge_model.dart';
+import '../../../domain/models/outdoor_node_model.dart';
+import '../../../domain/models/room_model.dart';
 import '../../widgets/active_filter_dropdown.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/image_upload.dart';
 import '../../widgets/slide_panel.dart';
+import 'map_health_dialog.dart';
 
 class FloorPlansScreen extends StatefulWidget {
   const FloorPlansScreen({super.key});
@@ -34,6 +45,11 @@ class _FloorPlansScreenState extends State<FloorPlansScreen> {
 
   /// Null when counts loaded fine; otherwise why they couldn't be loaded.
   String? _statsError;
+
+  /// Map health, read-only. Null until loaded or when it failed
+  /// ([_healthError] says why).
+  MapHealthReport? _health;
+  String? _healthError;
 
   /// Which buildings' floor plans are listed.
   ActiveFilter _buildingStatus = ActiveFilter.active;
@@ -101,17 +117,36 @@ class _FloorPlansScreenState extends State<FloorPlansScreen> {
       // Counts are extra info — a failure here must not hide the floor plans.
       Map<int, FloorGraphStats> stats = {};
       String? statsError;
-      try {
-        stats = await _repo.getGraphStats();
-      } catch (e) {
-        statsError = e.toString();
-      }
+      MapHealthReport? health;
+      String? healthError;
+      await Future.wait([
+        () async {
+          try {
+            stats = await _repo.getGraphStats();
+          } catch (e) {
+            statsError = e.toString();
+          }
+        }(),
+        // Also extra info: a failure is shown, the floor plans still are.
+        () async {
+          try {
+            health = await _loadHealth(
+              results[0] as List<FloorPlanModel>,
+              results[1] as List<BuildingModel>,
+            );
+          } catch (e) {
+            healthError = e.toString();
+          }
+        }(),
+      ]);
       if (!mounted) return;
       setState(() {
         _plans = results[0] as List<FloorPlanModel>;
         _buildings = results[1] as List<BuildingModel>;
         _stats = stats;
         _statsError = statsError;
+        _health = health;
+        _healthError = healthError;
         _loading = false;
       });
     } catch (e) {
@@ -126,6 +161,46 @@ class _FloorPlansScreenState extends State<FloorPlansScreen> {
         _loading = false;
       });
     }
+  }
+
+  /// Reads everything the map health checks need. Read-only.
+  Future<MapHealthReport> _loadHealth(
+    List<FloorPlanModel> plans,
+    List<BuildingModel> buildings,
+  ) async {
+    final nodeRepo = NodeRepository();
+    final data = await Future.wait([
+      _repo.getAllIndoorNodes(),
+      _repo.getAllIndoorEdges(),
+      RoomRepository().getAll(),
+      FacilityRepository().getAll(),
+      // Inactive ones too, so edges into them can be reported.
+      nodeRepo.getAllNodes(activeOnly: false),
+      nodeRepo.getAllEdges(),
+    ]);
+    return checkMapHealth(MapHealthInput(
+      buildings: buildings,
+      plans: plans,
+      indoorNodes: data[0] as List<IndoorNodeModel>,
+      indoorEdges: data[1] as List<IndoorEdgeModel>,
+      rooms: data[2] as List<RoomModel>,
+      facilities: data[3] as List<FacilityModel>,
+      outdoorNodes: data[4] as List<OutdoorNodeModel>,
+      outdoorEdges: data[5] as List<OutdoorEdgeModel>,
+    ));
+  }
+
+  String _healthSection(int? id) =>
+      id == null ? 'Campus / no building' : _buildingName(id);
+
+  Future<void> _showHealth(String title, List<HealthProblem> problems) async {
+    final route = await MapHealthDialog.show(
+      context,
+      title: title,
+      problems: problems,
+      sectionName: _healthSection,
+    );
+    if (route != null && mounted) context.go(route);
   }
 
   String _buildingName(int? id) {
@@ -318,6 +393,31 @@ class _FloorPlansScreenState extends State<FloorPlansScreen> {
             ),
           ],
         ),
+        if (_health != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: MapHealthChip(
+                key: const Key('map_health_all'),
+                prefix: 'Map health (all buildings)',
+                problems: _health!.problems,
+                onTap: () => _showHealth(
+                    'Map health: all buildings', _health!.problems),
+              ),
+            ),
+          ),
+        if (_healthError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'Map health unavailable: $_healthError',
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppColors.warningAmber,
+              ),
+            ),
+          ),
         if (_statsError != null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -365,12 +465,32 @@ class _FloorPlansScreenState extends State<FloorPlansScreen> {
                                   padding: const EdgeInsets.symmetric(
                                     vertical: 8,
                                   ),
-                                  child: Text(
-                                    _buildingName(entry.key),
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                    ),
+                                  child: Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          _buildingName(entry.key),
+                                          style: const TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      if (_health != null) ...[
+                                        const SizedBox(width: 10),
+                                        MapHealthChip(
+                                          key: ValueKey(
+                                              'map_health_${entry.key}'),
+                                          problems: _health!
+                                              .forBuilding(entry.key),
+                                          onTap: () => _showHealth(
+                                            'Map health: '
+                                            '${_buildingName(entry.key)}',
+                                            _health!.forBuilding(entry.key),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
                                 Wrap(

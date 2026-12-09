@@ -186,7 +186,10 @@ final GoRouter appRouter = GoRouter(
                 final id =
                     int.tryParse(state.pathParameters['id'] ?? '') ?? 0;
                 return NoTransitionPage(
-                  child: FloorPlanEditorScreen(floorPlanId: id),
+                  child: FloorPlanEditorScreen(
+                    floorPlanId: id,
+                    initialNodeId: state.uri.queryParameters['node'],
+                  ),
                 );
               },
             ),

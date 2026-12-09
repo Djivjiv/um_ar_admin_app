@@ -482,6 +482,28 @@ class FloorPlanRepository {
     }
   }
 
+  /// Every indoor node on every floor, for the map health check.
+  Future<List<IndoorNodeModel>> getAllIndoorNodes() async {
+    try {
+      final rows = await _selectAll(_indoorNodesTable, '*');
+      return rows.map(IndoorNodeModel.fromJson).toList();
+    } catch (e) {
+      throw RepositoryException(
+          'Failed to load indoor nodes: ${_describe(e)}', e);
+    }
+  }
+
+  /// Every indoor edge on every floor, for the map health check.
+  Future<List<IndoorEdgeModel>> getAllIndoorEdges() async {
+    try {
+      final rows = await _selectAll(_indoorEdgesTable, '*');
+      return rows.map(IndoorEdgeModel.fromJson).toList();
+    } catch (e) {
+      throw RepositoryException(
+          'Failed to load indoor edges: ${_describe(e)}', e);
+    }
+  }
+
   Future<List<IndoorEdgeModel>> getIndoorEdges(int floorPlanId) async {
     try {
       final rows = await _selectAll(_indoorEdgesTable, '*',

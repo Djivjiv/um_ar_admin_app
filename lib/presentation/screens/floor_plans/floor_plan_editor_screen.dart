@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/floor_scale.dart';
+import '../../../core/utils/map_health.dart' show newEdgeProblem;
 import '../../../core/utils/pillar_nodes.dart';
 import '../../../core/utils/stair_links.dart';
 import '../../../core/utils/ui_helpers.dart';
@@ -269,6 +270,10 @@ enum _NavFilter { all, navigation, informational }
 class FloorPlanEditorScreen extends StatefulWidget {
   final int floorPlanId;
 
+  /// A node to select once the floor plan has loaded (`?node=` in the
+  /// route), e.g. from a map health problem.
+  final String? initialNodeId;
+
   /// Stands in for the plan image, which a widget test can't download.
   @visibleForTesting
   final Size? testImageSize;
@@ -276,6 +281,7 @@ class FloorPlanEditorScreen extends StatefulWidget {
   const FloorPlanEditorScreen({
     super.key,
     required this.floorPlanId,
+    this.initialNodeId,
     this.testImageSize,
   });
 
@@ -503,6 +509,13 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         _distances = distances;
         _distancesMissing = distancesMissing;
         _loading = false;
+        final wanted = widget.initialNodeId;
+        if (_selectedNodeId == null &&
+            wanted != null &&
+            nodes.any((n) => n.id == wanted)) {
+          _selectedNodeId = wanted;
+          _tab = _Tab.nodes;
+        }
       });
       final url = plan.imageUrl;
       if (url != null && url.isNotEmpty && _imageSize == null) {
@@ -1002,6 +1015,22 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   }
 
   Future<void> _promptAddEdge(String fromId, String toId) async {
+    // A duplicate or a 0 px edge is refused here instead of being saved
+    // (a 0 px edge used to get weight 1.0).
+    final problem = newEdgeProblem(
+      fromId: fromId,
+      toId: toId,
+      length: _pairPixels(fromId, toId),
+      existing: [for (final e in _edges) (e.fromNode, e.toNode)],
+    );
+    if (problem != null) {
+      context.showError(problem);
+      setState(() {
+        _edgeFromId = null;
+        _edgeToId = null;
+      });
+      return;
+    }
     final result = await showDialog<_EdgeDialogResult>(
       context: context,
       builder: (_) => _EdgeDialog(
@@ -1019,9 +1048,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       return;
     }
     // Weight is stored in pixels: it stays valid if meters-per-pixel is
-    // changed later (meters = weight * meters_per_pixel).
-    final px = _pixelDist(fromId, toId);
-    final weight = px > 0 ? px : 1.0;
+    // changed later (meters = weight * meters_per_pixel). Checked > 0 above.
+    final weight = _pixelDist(fromId, toId);
     try {
       final edge = await _repo.createIndoorEdge(IndoorEdgeModel(
         fromNode: fromId,

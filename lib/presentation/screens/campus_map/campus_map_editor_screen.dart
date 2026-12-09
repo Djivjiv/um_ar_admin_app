@@ -11,6 +11,7 @@ import '../../../core/config/maptiler_config.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/entrance_links.dart';
 import '../../../core/utils/file_save.dart';
+import '../../../core/utils/map_health.dart' show newEdgeProblem;
 import '../../../core/utils/ui_helpers.dart';
 import '../../../data/repositories/building_repository.dart';
 import '../../../data/repositories/entrance_link_repository.dart';
@@ -450,6 +451,28 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
   // --- edge CRUD ---------------------------------------------------
 
   Future<void> _promptAddEdge(String fromId, String toId) async {
+    // Refused before the dialog: a duplicate, a node with no position, or a
+    // 0 m edge (which used to be saved with weight 0.0).
+    final a = _pos(fromId);
+    final b = _pos(toId);
+    final weight = (a != null && b != null)
+        ? const Distance().as(LengthUnit.Meter, a, b)
+        : null;
+    final problem = newEdgeProblem(
+      fromId: fromId,
+      toId: toId,
+      length: weight,
+      existing: [for (final e in _edges) (e.fromNode, e.toNode)],
+      unit: 'm',
+    );
+    if (problem != null || weight == null) {
+      context.showError(problem ?? 'Edge not added.');
+      setState(() {
+        _edgeFromId = null;
+        _edgeToId = null;
+      });
+      return;
+    }
     final isTwoWay = await showDialog<bool>(
       context: context,
       builder: (_) => _EdgeDialog(fromId: fromId, toId: toId),
@@ -461,11 +484,6 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
       });
       return;
     }
-    final a = _pos(fromId);
-    final b = _pos(toId);
-    final weight = (a != null && b != null)
-        ? const Distance().as(LengthUnit.Meter, a, b)
-        : 0.0;
     try {
       await _repo.createEdge(OutdoorEdgeModel(
         fromNode: fromId,
