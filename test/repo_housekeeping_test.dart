@@ -151,6 +151,34 @@ void main() {
   });
 
   group('unused code stays gone', () {
+    test('the outdoor AR editor (its tables stay in the database)', () {
+      for (final f in const [
+        'lib/presentation/screens/outdoor_ar/outdoor_ar_screen.dart',
+        'lib/data/repositories/outdoor_ar_repository.dart',
+        'lib/domain/models/outdoor_ar_node_model.dart',
+        'lib/domain/models/outdoor_ar_edge_model.dart',
+        'lib/core/utils/ar_network_check.dart',
+        'lib/core/utils/geo_utils.dart',
+      ]) {
+        expect(File(f).existsSync(), isFalse, reason: f);
+      }
+      final code = Directory('lib')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.dart'))
+          .map((f) => (f.path, f.readAsStringSync()));
+      for (final (path, text) in code) {
+        for (final banned in [
+          "'/outdoor-ar'",
+          'outdoor_ar_nodes',
+          'outdoor_ar_edges',
+          'updateArSettings',
+        ]) {
+          expect(text, isNot(contains(banned)), reason: '$banned in $path');
+        }
+      }
+    });
+
     test('graph_utils.dart and the old session model', () {
       expect(File('lib/core/utils/graph_utils.dart').existsSync(), isFalse);
       expect(File('lib/domain/models/navigation_session_model.dart').existsSync(),

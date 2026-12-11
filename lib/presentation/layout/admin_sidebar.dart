@@ -18,7 +18,6 @@ const kNavDestinations = <NavDestination>[
   NavDestination('Rooms', Icons.meeting_room_outlined, '/rooms'),
   NavDestination('Facilities', Icons.room_preferences_outlined, '/facilities'),
   NavDestination('Campus Map', Icons.map_outlined, '/campus-map'),
-  NavDestination('Outdoor AR', Icons.view_in_ar, '/outdoor-ar'),
   NavDestination('Floor Plans', Icons.layers_outlined, '/floor-plans'),
   NavDestination('Context Content', Icons.article_outlined, '/context-content'),
   NavDestination('Announcements', Icons.campaign_outlined, '/announcements'),

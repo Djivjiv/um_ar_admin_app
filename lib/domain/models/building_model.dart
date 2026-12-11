@@ -60,14 +60,6 @@ class BuildingModel {
   final double? labelLng;
   final String? displayName;
 
-  // Outdoor AR destination marker (user-app AR overlay). Read here but NOT
-  // written by [toJson] — they're saved only via
-  // BuildingRepository.updateArSettings, so regular building saves keep
-  // working even before db/building_ar_columns.sql has added the columns.
-  final String? arEmoji;
-  final String? arLabel;
-  final double? arArrivalRadiusM;
-
   const BuildingModel({
     this.id,
     required this.name,
@@ -89,9 +81,6 @@ class BuildingModel {
     this.labelLat,
     this.labelLng,
     this.displayName,
-    this.arEmoji,
-    this.arLabel,
-    this.arArrivalRadiusM,
   });
 
   factory BuildingModel.fromJson(Map<String, dynamic> json) {
@@ -116,9 +105,6 @@ class BuildingModel {
       labelLat: parseDouble(json['label_lat']),
       labelLng: parseDouble(json['label_lng']),
       displayName: json['display_name']?.toString(),
-      arEmoji: json['ar_emoji']?.toString(),
-      arLabel: json['ar_label']?.toString(),
-      arArrivalRadiusM: parseDouble(json['ar_arrival_radius_m']),
     );
   }
 
@@ -165,9 +151,6 @@ class BuildingModel {
     double? labelLat,
     double? labelLng,
     String? displayName,
-    String? arEmoji,
-    String? arLabel,
-    double? arArrivalRadiusM,
   }) {
     return BuildingModel(
       id: id ?? this.id,
@@ -190,9 +173,6 @@ class BuildingModel {
       labelLat: labelLat ?? this.labelLat,
       labelLng: labelLng ?? this.labelLng,
       displayName: displayName ?? this.displayName,
-      arEmoji: arEmoji ?? this.arEmoji,
-      arLabel: arLabel ?? this.arLabel,
-      arArrivalRadiusM: arArrivalRadiusM ?? this.arArrivalRadiusM,
     );
   }
 
@@ -233,9 +213,6 @@ class BuildingModel {
       labelLat: labelLat,
       labelLng: labelLng,
       displayName: displayName,
-      arEmoji: arEmoji,
-      arLabel: arLabel,
-      arArrivalRadiusM: arArrivalRadiusM,
     );
   }
 }

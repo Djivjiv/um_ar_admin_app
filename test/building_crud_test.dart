@@ -89,10 +89,6 @@ void seedBuildingWithDependents(FakePostgrest db) {
     {'id': 'oe2', 'from_node': 'p3', 'to_node': 'path'},
     {'id': 'oe-keep', 'from_node': 'path', 'to_node': 'lib-door'},
   ];
-  db.tables['outdoor_ar_nodes'] = [
-    {'id': 'ar1', 'building_id': 1},
-    {'id': 'ar2', 'building_id': 2},
-  ];
 }
 
 /// Fails a DELETE the way a foreign key with no cascade does, if a row
@@ -437,7 +433,6 @@ void main() {
       expect(p.contentIds, unorderedEquals(['c1', 'c2']));
       expect(p.outdoorNodeIds, unorderedEquals(['p1', 'p2', 'p3']));
       expect(p.outdoorEdgeIds, unorderedEquals(['oe1', 'oe2']));
-      expect(p.arNodeIds, ['ar1']);
       expect(p.otherLinkedNodeIds, ['lib-room-link']);
       expect(p.outsideOutdoorLinks, ['lib-door']);
       expect(p.outsideIndoorLinks, ['lib-paired']);
@@ -504,8 +499,6 @@ void main() {
       expect(node('indoor_nodes', 'lib-paired')['outdoor_node_id'], isNull);
       expect(node('outdoor_nodes', 'lib-door')['indoor_node_id'], isNull);
       expect(node('indoor_nodes', 'lib-room-link')['linked_room_id'], isNull);
-      expect(node('outdoor_ar_nodes', 'ar1')['building_id'], isNull);
-      expect(node('outdoor_ar_nodes', 'ar2')['building_id'], 2);
       for (final r in db.tables['outdoor_nodes']!) {
         expect(['n1', 'n2', 'n3'], isNot(contains(r['indoor_node_id'])));
       }
@@ -605,7 +598,8 @@ void main() {
       ]) {
         expect(find.text(line), findsOneWidget, reason: line);
       }
-      expect(find.textContaining('AR network node is kept'), findsOneWidget);
+      // The outdoor AR network was removed: no line about AR nodes.
+      expect(find.textContaining('AR network'), findsNothing);
     });
 
     testWidgets('Delete stays off until the exact name is typed',

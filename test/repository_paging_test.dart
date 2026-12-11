@@ -1,13 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:um_ar_admin/core/utils/ar_network_check.dart';
 import 'package:um_ar_admin/data/repositories/building_repository.dart';
 import 'package:um_ar_admin/data/repositories/content_repository.dart';
 import 'package:um_ar_admin/data/repositories/facility_repository.dart';
 import 'package:um_ar_admin/data/repositories/floor_plan_repository.dart';
 import 'package:um_ar_admin/data/repositories/kiosk_repository.dart';
 import 'package:um_ar_admin/data/repositories/node_repository.dart';
-import 'package:um_ar_admin/data/repositories/outdoor_ar_repository.dart';
 import 'package:um_ar_admin/data/repositories/room_repository.dart';
 import 'package:um_ar_admin/data/repositories/survey_question_repository.dart';
 import 'package:um_ar_admin/data/repositories/sus_repository.dart';
@@ -219,26 +217,6 @@ void main() {
     );
   });
 
-  test('outdoor AR nodes', () {
-    return expectAllRows(
-      'outdoor_ar_nodes',
-      () async => [
-        for (final n in await OutdoorArRepository().getNodes()) n.id,
-      ],
-      row: (i) => {'lat': 7.0, 'lng': 125.0, 'created_at': '2026-01-01'},
-    );
-  });
-
-  test('outdoor AR edges', () {
-    return expectAllRows(
-      'outdoor_ar_edges',
-      () async => [
-        for (final e in await OutdoorArRepository().getEdges()) e.id,
-      ],
-      row: (i) => {'from_node': 'a', 'to_node': 'b'},
-    );
-  });
-
   test('SUS survey responses', () {
     return expectAllRows(
       'sus_responses',
@@ -304,29 +282,5 @@ void main() {
       () async => [for (final c in await ContentRepository().getAll()) c.id],
       row: (i) => {'title': 'C$i'},
     );
-  });
-
-  test('the AR network check sees past the first 1000 rows', () async {
-    // A chain of 2500 nodes: cut at 1000 rows, it would look like a smaller
-    // network with its far end missing.
-    db.tables['outdoor_ar_nodes'] = _rows((i) => {
-          'lat': 7.0,
-          'lng': 125.0,
-          'created_at': '2026-01-01',
-          'building_id': i == _total ? 99 : null,
-        });
-    db.tables['outdoor_ar_edges'] = [
-      for (var i = 1; i < _total; i++)
-        {'id': i, 'from_node': '$i', 'to_node': '${i + 1}'},
-    ];
-    final repo = OutdoorArRepository();
-    final report = checkArNetwork(
-      nodes: await repo.getNodes(),
-      edges: await repo.getEdges(),
-      buildingIds: [99],
-    );
-    expect(report.components, hasLength(1));
-    expect(report.components.single, hasLength(_total));
-    expect(report.buildingsWithoutNode, isEmpty);
   });
 }

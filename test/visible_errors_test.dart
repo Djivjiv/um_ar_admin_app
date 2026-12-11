@@ -6,7 +6,6 @@ import 'package:um_ar_admin/data/repositories/building_repository.dart';
 import 'package:um_ar_admin/data/repositories/facility_repository.dart';
 import 'package:um_ar_admin/data/repositories/floor_plan_repository.dart';
 import 'package:um_ar_admin/data/repositories/node_repository.dart';
-import 'package:um_ar_admin/data/repositories/outdoor_ar_repository.dart';
 import 'package:um_ar_admin/data/repositories/repository_exception.dart';
 import 'package:um_ar_admin/data/repositories/user_repository.dart';
 import 'package:um_ar_admin/presentation/screens/buildings/buildings_screen.dart';
@@ -92,15 +91,6 @@ void main() {
       ];
       db.rlsBlockedWrites.add('building_floors');
       await expectLater(FloorPlanRepository().delete(1), failsWith(blocked));
-    });
-
-    test('AR node delete', () async {
-      db.tables['outdoor_ar_nodes'] = [
-        {'id': 'a'},
-      ];
-      db.rlsBlockedWrites.add('outdoor_ar_nodes');
-      await expectLater(
-          OutdoorArRepository().deleteNode('a'), failsWith(blocked));
     });
 
     test('outdoor node link', () async {

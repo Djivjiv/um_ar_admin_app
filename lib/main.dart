@@ -26,7 +26,6 @@ import 'presentation/screens/floor_plans/floor_plans_screen.dart';
 import 'presentation/screens/floor_plans/georeferencing_screen.dart';
 import 'presentation/screens/feedback/feedback_comments_screen.dart';
 import 'presentation/screens/kiosk/kiosk_management_screen.dart';
-import 'presentation/screens/outdoor_ar/outdoor_ar_screen.dart';
 import 'presentation/screens/rooms/rooms_screen.dart';
 import 'presentation/screens/sus_responses/sus_responses_screen.dart';
 import 'presentation/screens/users/users_screen.dart';
@@ -169,11 +168,6 @@ final GoRouter appRouter = GoRouter(
           path: '/campus-map',
           pageBuilder: (context, state) =>
               const NoTransitionPage(child: CampusMapEditorScreen()),
-        ),
-        GoRoute(
-          path: '/outdoor-ar',
-          pageBuilder: (context, state) =>
-              const NoTransitionPage(child: OutdoorArScreen()),
         ),
         GoRoute(
           path: '/floor-plans',

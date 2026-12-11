@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 
-import '../../../core/constants/app_colors.dart';
-import '../../../core/utils/entrance_links.dart';
-import '../../widgets/error_banner.dart';
+import '../../core/constants/app_colors.dart';
+import '../../core/utils/entrance_links.dart';
+import 'error_banner.dart';
 
-/// "Buildings with unlinked entrances" on the AR network check. Entrances
-/// are campus map nodes (`outdoor_nodes`), not AR nodes, so this has its own
-/// load and error state: a failure here says nothing about the AR network.
+/// "Buildings with unlinked entrances", on the Campus Map editor's
+/// Entrances tab. Entrances are campus map nodes (`outdoor_nodes`) paired
+/// with an indoor node; this has its own load and error state, so a failure
+/// here does not block the map.
 class EntranceStatusSection extends StatelessWidget {
   /// Null until loaded.
   final List<EntranceStatusRow>? rows;
@@ -106,7 +107,7 @@ class EntranceStatusSection extends StatelessWidget {
           all.isEmpty
               ? 'No building entrances are marked on the campus map.'
               : '$linked of ${all.length} entrances are linked to their '
-                  'indoor node. Fix the others in the Campus Map editor.',
+                  'indoor node. Fix the others from the Nodes tab.',
           style: _small,
         ),
         if (noIndoorMapBuildings > 0)

@@ -364,7 +364,7 @@ class EntranceLinkRepository {
     }
   }
 
-  /// Every entrance's status, for the AR network check. See
+  /// Every entrance's status, for the Campus Map editor's Entrances tab. See
   /// [entranceStatusList] for [activeBuildingIds] and
   /// [noIndoorMapBuildingIds].
   Future<List<EntranceStatusRow>> getStatusList({

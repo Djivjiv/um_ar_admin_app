@@ -12,7 +12,8 @@ UM-AR Nav is three Flutter apps that share one Supabase backend:
 ## What the admin app does
 
 - Buildings, rooms, facilities and context content
-- Campus map editor (outdoor nodes and edges) and the outdoor AR path editor
+- Campus map editor: outdoor nodes and edges, a test route, and the
+  entrance pairing status (Entrances tab)
 - Floor plans: upload, georeferencing, and the indoor node/edge editor
 - Announcements and About UM content
 - Users and visitor sessions
@@ -44,9 +45,8 @@ The MapTiler API key is not in the source. Pass it at build time with
 `flutter build`. Create a key at <https://cloud.maptiler.com/account/keys/>.
 
 Without a key the app still runs, but the Campus Map and georeferencing maps
-have no tiles, and Outdoor AR offers only Esri and OpenStreetMap. Each of those
-screens and the dashboard's system status show a message saying the key is
-missing.
+have no tiles. Each of those screens and the dashboard's system status show a
+message saying the key is missing.
 
 The key is compiled into the app, so anyone can read it from a web build.
 Restrict it to your domains in the MapTiler dashboard.
@@ -93,7 +93,7 @@ in the kiosk app.
 | 6 | admin | `indoor_nodes_stair_group.sql` | Stair and elevator groups | |
 | 7 | admin | `building_label_editing.sql` | Building label position and display name | |
 | 8 | admin | `building_ar_columns.sql` | AR marker columns on `buildings` | |
-| 9 | admin | `outdoor_ar_v2.sql` | AR path network | Drops `outdoor_ar_points`. Its open policy is replaced by step 36 |
+| 9 | admin | `outdoor_ar_v2.sql` | Old outdoor AR path network (no longer edited by any app; the tables are kept) | Drops `outdoor_ar_points`. Its open policy is replaced by step 36 |
 | 10 | admin | `survey_questions_and_foodcourt_cleanup.sql` | SUS question table | **Also deletes food court rows from `rooms`.** Read it first |
 | 11 | admin | `kiosk_settings.sql` | Creates `kiosk_settings`, including `exit_pin` | Before 13, 21 and 22. Sets no PIN |
 | 12 | kiosk | `kiosk_sessions_tracking.sql` | Creates `kiosk_sessions`, its tracking columns and policies | Before 13, 14 and 15 |

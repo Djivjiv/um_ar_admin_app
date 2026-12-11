@@ -117,42 +117,6 @@ class BuildingRepository {
     }
   }
 
-  /// Saves only the Outdoor AR marker columns (added by db/building_ar_columns.sql).
-  /// An empty [arLabel] is stored as null.
-  Future<BuildingModel> updateArSettings(
-    int id, {
-    required String arEmoji,
-    required String? arLabel,
-    required double arArrivalRadiusM,
-  }) async {
-    try {
-      final rows = await _client
-          .from(_table)
-          .update({
-            'ar_emoji': arEmoji,
-            'ar_label': (arLabel == null || arLabel.isEmpty) ? null : arLabel,
-            'ar_arrival_radius_m': arArrivalRadiusM,
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          })
-          .eq('id', id)
-          .select();
-      final list = rows as List;
-      if (list.isEmpty) {
-        throw RepositoryException(
-          'Update affected 0 rows for building id $id. The row may not '
-          'exist, or Row Level Security is blocking updates for this account.',
-        );
-      }
-      return BuildingModel.fromJson(list.first as Map<String, dynamic>);
-    } on RepositoryException {
-      rethrow;
-    } on PostgrestException catch (e) {
-      throw RepositoryException('Failed to save AR settings: ${e.message}', e);
-    } catch (e) {
-      throw RepositoryException('Failed to save AR settings: $e', e);
-    }
-  }
-
   /// Ids of the building's rows in [table] (`rooms` or `facilities`).
   Future<List<int>> _idsIn(String table, int buildingId) async {
     final rows = await fetchAllPages((a, b) => _client

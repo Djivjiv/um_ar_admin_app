@@ -42,10 +42,6 @@ class BuildingDeletePlan {
   /// `outdoor_edges` touching [outdoorNodeIds].
   final List<String> outdoorEdgeIds;
 
-  /// `outdoor_ar_nodes` linked to the building. They are kept, unlinked:
-  /// they are part of the AR path network.
-  final List<String> arNodeIds;
-
   /// Indoor nodes of other buildings linked to its rooms or facilities.
   /// They are kept, unlinked.
   final List<String> otherLinkedNodeIds;
@@ -66,7 +62,6 @@ class BuildingDeletePlan {
     this.contentIds = const [],
     this.outdoorNodeIds = const [],
     this.outdoorEdgeIds = const [],
-    this.arNodeIds = const [],
     this.otherLinkedNodeIds = const [],
     this.outsideOutdoorLinks = const [],
     this.outsideIndoorLinks = const [],
@@ -92,10 +87,6 @@ class BuildingDeletePlan {
 
   /// Rows that are kept but changed.
   List<String> get unlinked => [
-        if (arNodeIds.isNotEmpty)
-          '${arNodeIds.length} AR network '
-              '${arNodeIds.length == 1 ? 'node is' : 'nodes are'} kept and '
-              'unlinked from the building',
         if (otherLinkedNodeIds.isNotEmpty)
           '${otherLinkedNodeIds.length} indoor '
               '${otherLinkedNodeIds.length == 1 ? 'node' : 'nodes'} of other '
@@ -257,8 +248,6 @@ class BuildingDeleter {
                 _ids('outdoor_edges', column: 'from_node', values: outdoor),
                 _ids('outdoor_edges', column: 'to_node', values: outdoor),
               ]),
-        arNodeIds: await _ids('outdoor_ar_nodes',
-            column: 'building_id', value: buildingId, optional: true),
         otherLinkedNodeIds: linkedElsewhere.toList(),
         outsideOutdoorLinks: indoor.isEmpty
             ? const []
@@ -441,15 +430,8 @@ class BuildingDeleter {
             'outdoor entrance nodes'),
         () => deleteIds('outdoor_nodes', p.outdoorNodeIds));
 
-    // 6. AR nodes stay in the AR network, unlinked.
-    await run(
-        'unlink AR network nodes',
-        p.arNodeIds.length,
-        count(p.arNodeIds.length, 'AR node unlinked', 'AR nodes unlinked'),
-        () => updateIds('outdoor_ar_nodes', p.arNodeIds, {'building_id': null}),
-        optional: true);
-
-    // 7. The building, last.
+    // 6. The building, last. (Rows left in the old outdoor AR node table are
+    // unlinked by that table's `on delete set null` foreign key.)
     await run('delete the building', 1, 'the building', () async {
       final rows = await _client
           .from('buildings')

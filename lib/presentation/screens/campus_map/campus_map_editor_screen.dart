@@ -22,6 +22,7 @@ import '../../../domain/models/indoor_node_model.dart';
 import '../../../domain/models/outdoor_edge_model.dart';
 import '../../../domain/models/outdoor_node_model.dart';
 import '../../widgets/confirm_dialog.dart';
+import '../../widgets/entrance_status_section.dart';
 import '../../widgets/error_banner.dart';
 import '../../widgets/maptiler_key_notice.dart';
 import 'entrance_node_preview.dart';
@@ -64,7 +65,7 @@ Color _nodeColor(String? type) {
   }
 }
 
-enum _Tab { nodes, edges, route }
+enum _Tab { nodes, edges, route, entrances }
 
 enum _EditorMode { none, addNode, addEdge, placeBuilding }
 
@@ -101,6 +102,11 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
 
   _Tab _tab = _Tab.nodes;
   _EditorMode _mode = _EditorMode.none;
+
+  // entrances tab: every entrance's pairing with its indoor node. Its own
+  // load and error state, so a failure here never blocks the map.
+  List<EntranceStatusRow>? _entranceRows;
+  Object? _entrancesError;
 
   /// The building the next map tap places, in [_EditorMode.placeBuilding].
   String? _placingBuildingId;
@@ -221,6 +227,34 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
       if (mounted) context.showError(e, onRetry: _refresh);
     }
   }
+
+  /// Loads the Entrances tab: each entrance's link status, for the active
+  /// buildings, leaving out those marked as having no indoor map.
+  Future<void> _loadEntrances() async {
+    setState(() {
+      _entranceRows = null;
+      _entrancesError = null;
+    });
+    try {
+      final rows = await _entranceRepo.getStatusList(
+        // With no building list, show every entrance rather than none.
+        activeBuildingIds: _buildingsError != null
+            ? null
+            : {for (final b in _buildings) ?b.id},
+        noIndoorMapBuildingIds: {
+          for (final b in _noIndoorMapBuildings) ?b.id,
+        },
+      );
+      if (mounted) setState(() => _entranceRows = rows);
+    } catch (e) {
+      if (mounted) setState(() => _entrancesError = e);
+    }
+  }
+
+  /// Active buildings marked as having no indoor map. Their entrances need no
+  /// indoor node, so the entrance check leaves them out.
+  Iterable<BuildingModel> get _noIndoorMapBuildings =>
+      _buildings.where((b) => !b.hasIndoorMap);
 
   // --- lookups -----------------------------------------------------
 
@@ -790,6 +824,7 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
                 _tabButton('Nodes', _Tab.nodes),
                 _tabButton('Edges', _Tab.edges),
                 _tabButton('Test Route', _Tab.route),
+                _tabButton('Entrances', _Tab.entrances),
               ],
             ),
             const Divider(height: 1),
@@ -798,6 +833,7 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
                 _Tab.nodes => _nodesTab(),
                 _Tab.edges => _edgesTab(),
                 _Tab.route => _routeTab(),
+                _Tab.entrances => _entrancesTab(),
               },
             ),
           ],
@@ -810,7 +846,11 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
     final active = _tab == tab;
     return Expanded(
       child: InkWell(
-        onTap: () => setState(() => _tab = tab),
+        onTap: () {
+          setState(() => _tab = tab);
+          // Fresh each time, so pairings fixed on the Nodes tab show up.
+          if (tab == _Tab.entrances) unawaited(_loadEntrances());
+        },
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 2),
           decoration: BoxDecoration(
@@ -833,6 +873,35 @@ class _CampusMapEditorScreenState extends State<CampusMapEditorScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  /// Which building entrances are paired with their indoor node.
+  Widget _entrancesTab() {
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        EntranceStatusSection(
+          rows: _entranceRows,
+          error: _entrancesError,
+          onRetry: _loadEntrances,
+          noIndoorMapBuildings: _noIndoorMapBuildings.length,
+          buildingName: (id) => id == null
+              ? 'No building'
+              : _buildingById(id.toString())?.name ?? 'Building #$id',
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _entranceRows == null && _entrancesError == null
+                ? null
+                : _loadEntrances,
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('Refresh'),
+          ),
+        ),
+      ],
     );
   }
 

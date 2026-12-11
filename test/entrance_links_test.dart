@@ -10,7 +10,7 @@ import 'package:um_ar_admin/domain/models/floor_plan_model.dart';
 import 'package:um_ar_admin/domain/models/indoor_node_model.dart';
 import 'package:um_ar_admin/domain/models/outdoor_node_model.dart';
 import 'package:um_ar_admin/presentation/screens/campus_map/campus_map_editor_screen.dart';
-import 'package:um_ar_admin/presentation/screens/outdoor_ar/entrance_status_section.dart';
+import 'package:um_ar_admin/presentation/widgets/entrance_status_section.dart';
 
 import 'support/fake_postgrest.dart';
 
